@@ -10106,6 +10106,10 @@ void BitCanvas32::DoDelta_AVX2(const PIXELMAP* lpTransitionTable)
 	DoDelta_SSE2_experiment0human2(lpTransitionTable);
 }
 
+void BitCanvas32::DoDelta_AVX512(const PIXELMAP* lpTransitionTable)
+{
+	DoDelta_AVX512_experiment210e(lpTransitionTable);
+}
 
 // IMPLEMENTATIONS:
 
@@ -10232,7 +10236,10 @@ void BitCanvas32::DoDelta_cpp_BASELINE(const PIXELMAP* lpTransitionTable)
 //		PP read: C++ 64bit PackedPair read vs SIMD PackedPair read
 //		Pixel unpacking: TWO calls to _mm256_set_epi64x, vs use _mm256_set_epi64x once, and _mm256_unpacklo_epi8/_mm256_unpackhi_epi8
 // Exp210a = 2-pixel AVX512 PackedPair, human generated, naive straightforward widening of Exp0_Human3
-// Exp210b = 2-pixel AVX512 PackedPair, human generated, increase Arithmetic utilization
+// Exp210b = 4-pixel AVX512 PackedPair, human generated, increase Arithmetic utilization
+// Exp210cx3 = 4-pixel AVX512 PackedPair, human generated, comparing 3 micro optimizations (same as Exp209cx3)
+// Exp210d = 5-pixel AVX512 PackedPair, human generated, Scalar Gather (winners from Exp210cx3) + Bytewise Permute + MADD
+// Exp210e = 4-pixel AVX512 PackedPair, human generated, Scalar Gather (winners from Exp210cx3) + Bytewise Permute + MADD
 //
 // NOTE: The pixel number is always the OUTPUT or THROUGHPUT
 
@@ -10294,10 +10301,13 @@ Scalar reference implementations:
 		SSE2   Exp203f_e_loc_p3~ 5.4 -  5.7 sec
 		AVX512 Exp210b         ~ 5.3 -  6.2 sec
 		AVX2   Exp209a         ~ 5.0 -  5.8 sec
+		AVX512 Exp210d         ~ 5.0 -  5.3 sec
 		SSE2   Exp0_Human2     ~ 4.9 -  5.6 sec
 		AVX2   Exp209cx3       ~ 4.7 -  5.5 sec (three micro optimizations)
+		AVX512 Exp210cx3       ~ 4.4 -  5.4 sec (three micro optimizations)
 		AVX2   Exp209b         ~ 4.5 -  5.2 sec
-		SSE2   Exp0_Human3     ~ 4.4 -  5.6 sec
+		SSE2   Exp0_Human3     ~ 4.3 -  5.6 sec
+		AVX512 Exp210e         ~ 4.0 -  4.6 sec
 
 	SIMD + Vector Gatherer Experiments:
 		AVX2   Exp204d         ~79.4 sec
@@ -10883,7 +10893,7 @@ Exp209cx3:
 
 		- Transition-table read:
 		  two scalar 32-bit reads vs
-		  one SIMD 64-bit read.
+		  one scalar 64-bit read.
 
 		- PackedPair read:
 		  C++ 64-bit reads vs
@@ -10949,16 +10959,91 @@ Exp210b:
 		like Exp0_Human3.
 
 Exp210cx3:
-Transition-table read:
-	No compelling evidence yet.
+	Test several micro-optimization ideas
+	on top of Exp210b.
 
-PackedPair read:
-	Surprisingly promising in AVX512.
-	Needs more testing.
+	Investigated:
 
-Pixel unpacking:
-	Appears consistently worse.
-	Probably abandon.
+		- Transition-table read:
+		  32-bit scalar vs
+		  64-bit scalar vs
+		  128-bit SIMD loading.
+
+		- PackedPair read:
+		  C++ 64-bit reads vs
+		  SIMD PackedPair loads.
+
+		- Pixel unpacking:
+		  alternate unpack strategy using
+		  unpacklo/unpackhi instructions.
+
+	Result:
+		SIMD PackedPair loading produced
+		a significant improvement.
+
+		64-bit transition-table loading did
+		not improve performance.
+		SIMD transition-table loading was
+		consistently slower.
+		Probably abandon.
+
+		Alternate pixel unpacking was
+		consistently slower.
+		Probably abandon.
+
+		The SIMD PackedPair load variant
+		became the preferred baseline for
+		future Exp210 experiments.
+
+Exp210d:
+	Bytewise-Permute experiment.
+
+	Extend Exp210cx3 by using
+	Bytewise-Permute to transform
+	4-byte pixels into a denser layout
+	suitable for MADD/HADD style
+	Arithmetic.
+
+	Expand throughput from 4 PackedPairs
+	to 5 PackedPairs per Arithmetic stage.
+
+	Result:
+		Performance regressed relative to
+		Exp210cx3.
+
+		Bytewise-Permute itself does not
+		appear to be the primary cost.
+
+		Additional bookkeeping, register
+		pressure, and/or the 5-PackedPair
+		pipeline likely outweigh the
+		expected throughput gains.
+
+Exp210e:
+	Simplified Bytewise-Permute
+	experiment.
+
+	Retain the Bytewise-Permute concept
+	while reducing throughput back to
+	4 PackedPairs.
+
+	Uses a single-register permute path
+	and avoids the additional complexity
+	associated with the 5-PackedPair
+	pipeline.
+
+	Result:
+		Significantly faster than Exp210d.
+
+		Achieved parity with Exp0_Human3 and
+		sometimes runs slightly faster.
+
+		Demonstrates that Bytewise-Permute
+		can be incorporated into a
+		competitive AVX512 implementation
+		when bookkeeping overhead is kept
+		under control.
+
 
 Key Findings
 ------------
@@ -14945,7 +15030,7 @@ void BitCanvas32::DoDelta_AVX2_experiment209cx3(const PIXELMAP* lpTransitionTabl
 	// _mm256_castsi256_si128, _mm256_cvtsi256_si32
 	do
 	{
-#if 1 // one SIMD 64bit read
+#if 1 // one scalar 64bit read
 		const uint64_t pixelAB = *reinterpret_cast<const uint64_t*>(pTransition);
 		pTransition += 2;
 		//const dword_t pixelA = pixelAB & 0xFFFFFFFF;
@@ -15271,7 +15356,7 @@ void BitCanvas32::DoDelta_AVX512_experiment210cx3(const PIXELMAP* lpTransitionTa
 	// _mm256_castsi256_si128, _mm256_cvtsi256_si32
 	do
 	{
-#if 0 // two SIMD 64bit reads // TODO: JRDV: Actually implement SIMD read
+#if 0 // two scalar 64bit reads
 		const uint64_t pixelAB = *reinterpret_cast<const uint64_t*>(pTransition);
 		pTransition += 2;
 		const uint64_t pixelCD = *reinterpret_cast<const uint64_t*>(pTransition);
@@ -15295,7 +15380,7 @@ void BitCanvas32::DoDelta_AVX512_experiment210cx3(const PIXELMAP* lpTransitionTa
 		const dword_t pixelC3 = pixelC1 + widthPixels;
 		const dword_t pixelD3 = pixelD1 + widthPixels;
 
-#else // four scalar 32bit reads
+#elif 1 // four scalar 32bit reads (LEADING WINNER)
 		const dword_t pixelA1 = *pTransition++;
 		const dword_t pixelB1 = *pTransition++;
 		const dword_t pixelC1 = *pTransition++;
@@ -15304,14 +15389,41 @@ void BitCanvas32::DoDelta_AVX512_experiment210cx3(const PIXELMAP* lpTransitionTa
 		const dword_t pixelB3 = pixelB1 + widthPixels;
 		const dword_t pixelC3 = pixelC1 + widthPixels;
 		const dword_t pixelD3 = pixelD1 + widthPixels;
+#elif 0 // one 128bit SIMD read
+		//
+		//_mm512_loadu_epi64
+		// _mm512_mask_loadu_epi64
+		// _mm256_mask_loadu_epi64
+		// loads selected 64-bit lanes from p into a 256-bit vector.
+		// For each of its four lanes, the corresponding bit in k
+		// controls the load: set means load from memory;
+		// clear means keep that lane from src.
+		// The load is unaligned. It requires AVX-512VL.
+		//
+		// _mm512_extracti64x2_epi64 / _mm512_mask_extracti64x2_epi64 / _mm512_maskz_extracti64x2_epi64
+		//_mm512_loadu_epi64(reinterpret_cast<const __m128i*>(pTransition));
+		//_mm512_load_si512(reinterpret_cast<const __m128i*>(pTransition));
+		const __m128i pixelABCD1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(pTransition));
+		const __m128i pixelABCD3 = _mm_add_epi32(pixelABCD1, _mm_set1_epi32(widthPixels));
+		pTransition += 4;
+		// ~sigh~ extract seems to be bad, not pathologically bad, but 50% worse bad.
+		// Either leave in SCALAR land, or stay in SIMD land. Mixing slows.
+		const dword_t pixelA1 = _mm_extract_epi32(pixelABCD1, 0);
+		const dword_t pixelB1 = _mm_extract_epi32(pixelABCD1, 1);
+		const dword_t pixelC1 = _mm_extract_epi32(pixelABCD1, 2);
+		const dword_t pixelD1 = _mm_extract_epi32(pixelABCD1, 3);
+		const dword_t pixelA3 = _mm_extract_epi32(pixelABCD3, 0);
+		const dword_t pixelB3 = _mm_extract_epi32(pixelABCD3, 1);
+		const dword_t pixelC3 = _mm_extract_epi32(pixelABCD3, 2);
+		const dword_t pixelD3 = _mm_extract_epi32(pixelABCD3, 3);
 #endif
 		//
 		// Read eight PackedPairs.
 		//
 
-#if 1 // TWO calls to _mm256_set_epi64x
+#if 1 // TWO calls to _mm256_set_epi64x (LEADING WINNER)
 
-#if 1 // SIMD PackedPair read
+#if 1 // SIMD PackedPair read (LEADING WINNER)
 		//__m256i lo = _mm256_set_m128i(lane1, lane0);
 		//__m256i hi = _mm256_set_m128i(lane3, lane2);
 
@@ -15422,6 +15534,275 @@ void BitCanvas32::DoDelta_AVX512_experiment210cx3(const PIXELMAP* lpTransitionTa
 
 		pWrite += 4;
 
+	} while (pWrite < pWriteEnd);
+
+	Exp200_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 4));
+}
+
+// Exp210d: Scalar Gather (winners from Exp210cx3) + Bytewise Permute
+// The reason I like Bytewise-Permute next is that it finally tests something AVX512 can do that AVX2 fundamentally cannot.
+void BitCanvas32::DoDelta_AVX512_experiment210d(const PIXELMAP* lpTransitionTable)
+{
+	const __m512i m_zero = _mm512_setzero_si512();
+	const __m512i decay_scale = _mm512_set1_epi16(16128); // 16128 = 63 * 256
+	__m512i pixels_12;
+	__m512i pixels_34;
+	__m512i pixel_sum_13_24;
+	__m512i px12;
+	__m512i px34;
+	__m512i high_bits_sum_13;
+	__m512i low_bits_sum_24;
+	__m512i final_pixel;
+
+	const dword_t* readBase = m_pReadBuffer32;
+
+	dword_t* writeBase = m_pWriteBuffer32;
+	const PIXELMAP* pTransition = lpTransitionTable;
+
+	dword_t* pWrite = writeBase;
+
+	const dword_t widthPixels = m_dwBufferWidth;
+	const dword_t bufferLength = m_dwBufferWidth * m_dwBufferHeight;
+
+	dword_t* pWriteEnd = writeBase + bufferLength - (bufferLength % 5);
+
+	//0..63     = sourceA bytes
+	//64..127   = sourceB bytes
+	const __m512i permuteIndices2 =
+		_mm512_set_epi8(
+			3, 3, 3, 3,  // XX-XX
+			3, 68, 3, 64, 3, 69, 3, 65, 3, 70, 3, 66, // P9-P8
+			3, 0x34, 3, 0x30, 3, 0x35, 3, 0x31, 3, 0x36, 3, 0x32, // P7-P6
+			3, 0x24, 3, 0x20, 3, 0x25, 3, 0x21, 3, 0x26, 3, 0x22, // P5-P4
+			3, 0x14, 3, 0x10, 3, 0x15, 3, 0x11, 3, 0x16, 3, 0x12, // P3-P2
+			3, 4, 3, 0, 3, 5, 3, 1, 3, 6, 3, 2 // P1-P0
+		);
+
+	const __m512i permuteStoreIndices =
+		_mm512_set_epi8(
+			1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			48, 52, 56, 1, 36, 40, 44, 1, 24, 28, 32, 1, 12, 16, 20, 1, 0, 4, 8
+		);
+	do
+	{
+// five scalar 32bit reads
+		const dword_t pixelA1 = *pTransition++;
+		const dword_t pixelB1 = *pTransition++;
+		const dword_t pixelC1 = *pTransition++;
+		const dword_t pixelD1 = *pTransition++;
+		const dword_t pixelE1 = *pTransition++;
+		const dword_t pixelA3 = pixelA1 + widthPixels;
+		const dword_t pixelB3 = pixelB1 + widthPixels;
+		const dword_t pixelC3 = pixelC1 + widthPixels;
+		const dword_t pixelD3 = pixelD1 + widthPixels;
+		const dword_t pixelE3 = pixelE1 + widthPixels;
+
+		//
+		// Read ten PackedPairs.
+		//
+
+// TWO calls to _mm256_set_epi64x
+
+		//
+		// Lower 4 PackedPairs
+		//
+		const __m512i pixelsABCD12 =
+			_mm512_inserti64x4(
+				_mm512_zextsi256_si512(
+					_mm256_set_m128i(
+						_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelB1])),
+						_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelA1])))),
+				_mm256_set_m128i(
+					_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelD1])),
+					_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelC1]))),
+				1);
+
+		//
+		// Fifth PackedPair
+		//
+		const __m128i pixelE12 =
+			_mm_loadl_epi64(
+				reinterpret_cast<const __m128i*>(&readBase[pixelE1]));
+
+		//
+		// Lower 4 PackedPairs
+		//
+		const __m512i pixelsABCD34 =
+			_mm512_inserti64x4(
+				_mm512_zextsi256_si512(
+					_mm256_set_m128i(
+						_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelB3])),
+						_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelA3])))),
+				_mm256_set_m128i(
+					_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelD3])),
+					_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelC3]))),
+				1);
+
+		//
+		// Fifth PackedPair
+		//
+		const __m128i pixelE34 =
+			_mm_loadl_epi64(
+				reinterpret_cast<const __m128i*>(&readBase[pixelE3]));
+
+		//
+		// Convert directly to Arithmetic lanes.
+		//
+		const __m512i pixels_12_unpacked = _mm512_permutex2var_epi8(pixelsABCD12, permuteIndices2, _mm512_zextsi128_si512(pixelE12)); /* unpack pixels 12 */
+		const __m512i pixels_34_unpacked = _mm512_permutex2var_epi8(pixelsABCD34, permuteIndices2, _mm512_zextsi128_si512(pixelE34)); /* unpack pixels 34 */
+
+		//
+		// Sum all 4 source pixels.
+		//
+		__m512i pixel_sum_13_24 = _mm512_add_epi16(pixels_12_unpacked, pixels_34_unpacked);
+		const __m512i ones = _mm512_set1_epi16(1);
+		__m512i final_pixel = _mm512_madd_epi16(pixel_sum_13_24, ones);
+
+		/* decay the buffer (ie: make it slightly darker than the average) */
+		/* The basic idea is that "decay" is to take 63/64 of the final value of the pixel. */
+		/* Since we already added 4 pixels, we *also* need to divide by 4 as well. */
+		/* We can do this by multiplying by 63 and dividing by 256 to do both divisions at the same time. */
+		//final_pixel = _mm512_mullo_epi16(final_pixel, decay63);
+		//final_pixel = _mm512_srli_epi16(final_pixel, DECAY_SHIFT + 2);
+		final_pixel = _mm512_mulhi_epu16(final_pixel, decay_scale); // multiply by decay_factor (shift right (DECAY_SHIFT + 2) bits)
+
+		const __m512i result8 = _mm512_permutexvar_epi8(permuteStoreIndices, final_pixel); /* pack the average back into 32bit pixel format */
+
+		//
+		// Five output pixels.
+		//
+		memcpy(pWrite, &result8, 20);
+		pWrite += 5;
+	} while (pWrite < pWriteEnd);
+
+	Exp200_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 5));
+}
+
+// Exp210e: Scalar Gather (winners from Exp210cx3) + Bytewise Permute
+// The reason I like Bytewise-Permute next is that it finally tests something AVX512 can do that AVX2 fundamentally cannot.
+void BitCanvas32::DoDelta_AVX512_experiment210e(const PIXELMAP* lpTransitionTable)
+{
+	const __m512i m_zero = _mm512_setzero_si512();
+	const __m512i decay_scale = _mm512_set1_epi16(16128); // 16128 = 63 * 256
+	__m512i pixels_12;
+	__m512i pixels_34;
+	__m512i pixel_sum_13_24;
+	__m512i px12;
+	__m512i px34;
+	__m512i high_bits_sum_13;
+	__m512i low_bits_sum_24;
+	__m512i final_pixel;
+
+	const dword_t* readBase = m_pReadBuffer32;
+
+	dword_t* writeBase = m_pWriteBuffer32;
+	const PIXELMAP* pTransition = lpTransitionTable;
+
+	dword_t* pWrite = writeBase;
+
+	const dword_t widthPixels = m_dwBufferWidth;
+	const dword_t bufferLength = m_dwBufferWidth * m_dwBufferHeight;
+
+	dword_t* pWriteEnd = writeBase + bufferLength - (bufferLength % 4);
+
+	//0..63     = sourceA bytes
+	//64..127   = sourceB bytes
+	const __m512i permuteIndices2 =
+		_mm512_set_epi8(
+			3, 3, 3, 3,  // XX-XX
+			3, 8, 3, 4, 3, 9, 3, 5, 3, 0, 3, 6, // P9-P8
+			3, 0x34, 3, 0x30, 3, 0x35, 3, 0x31, 3, 0x36, 3, 0x32, // P7-P6
+			3, 0x24, 3, 0x20, 3, 0x25, 3, 0x21, 3, 0x26, 3, 0x22, // P5-P4
+			3, 0x14, 3, 0x10, 3, 0x15, 3, 0x11, 3, 0x16, 3, 0x12, // P3-P2
+			3, 4, 3, 0, 3, 5, 3, 1, 3, 6, 3, 2 // P1-P0
+		);
+
+	const __m512i permuteStoreIndices =
+		_mm512_set_epi8(
+			1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			48, 52, 56, 1, 36, 40, 44, 1, 24, 28, 32, 1, 12, 16, 20, 1, 0, 4, 8
+		);
+
+	// two scalar 32bit reads vs one scalar 64bit read vs SIMD read
+	// TWO calls to _mm256_set_epi64x, vs use _mm256_set_epi64x once, and _mm256_unpacklo_epi8/_mm256_unpackhi_epi8
+	// C++ 64bit PackedPair read vs SIMD PackedPair read
+
+	//const uint64_t widthPixels2 = uint64_t(widthPixels) + uint64_t(widthPixels) << 32;
+
+	// _mm256_castsi256_si128, _mm256_cvtsi256_si32
+	do
+	{
+
+// four scalar 32bit reads (LEADING WINNER)
+		const dword_t pixelA1 = *pTransition++;
+		const dword_t pixelB1 = *pTransition++;
+		const dword_t pixelC1 = *pTransition++;
+		const dword_t pixelD1 = *pTransition++;
+		const dword_t pixelA3 = pixelA1 + widthPixels;
+		const dword_t pixelB3 = pixelB1 + widthPixels;
+		const dword_t pixelC3 = pixelC1 + widthPixels;
+		const dword_t pixelD3 = pixelD1 + widthPixels;
+
+		//
+		// Read eight PackedPairs.
+		//
+
+		//
+		// Lower 4 PackedPairs
+		//
+		const __m512i pixelsABCD12 =
+			_mm512_inserti64x4(
+				_mm512_zextsi256_si512(
+					_mm256_set_m128i(
+						_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelB1])),
+						_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelA1])))),
+				_mm256_set_m128i(
+					_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelD1])),
+					_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelC1]))),
+				1);
+
+		//
+		// Lower 4 PackedPairs
+		//
+		const __m512i pixelsABCD34 =
+			_mm512_inserti64x4(
+				_mm512_zextsi256_si512(
+					_mm256_set_m128i(
+						_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelB3])),
+						_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelA3])))),
+				_mm256_set_m128i(
+					_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelD3])),
+					_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&readBase[pixelC3]))),
+				1);
+
+		//
+		// Convert directly to Arithmetic lanes.
+		//
+		const __m512i pixels_12_unpacked = _mm512_permutexvar_epi8(permuteIndices2, pixelsABCD12); /* unpack pixels 12 */
+		const __m512i pixels_34_unpacked = _mm512_permutexvar_epi8(permuteIndices2, pixelsABCD34); /* unpack pixels 34 */
+
+		//
+		// Sum all 4 source pixels.
+		//
+		__m512i pixel_sum_13_24 = _mm512_add_epi16(pixels_12_unpacked, pixels_34_unpacked);
+		const __m512i ones = _mm512_set1_epi16(1);
+		__m512i final_pixel = _mm512_madd_epi16(pixel_sum_13_24, ones);
+
+		/* decay the buffer (ie: make it slightly darker than the average) */
+		/* The basic idea is that "decay" is to take 63/64 of the final value of the pixel. */
+		/* Since we already added 4 pixels, we *also* need to divide by 4 as well. */
+		/* We can do this by multiplying by 63 and dividing by 256 to do both divisions at the same time. */
+		//final_pixel = _mm512_mullo_epi16(final_pixel, decay63);
+		//final_pixel = _mm512_srli_epi16(final_pixel, DECAY_SHIFT + 2);
+		final_pixel = _mm512_mulhi_epu16(final_pixel, decay_scale); // multiply by decay_factor (shift right (DECAY_SHIFT + 2) bits)
+
+		const __m512i result8 = _mm512_permutexvar_epi8(permuteStoreIndices, final_pixel); /* pack the average back into 32bit pixel format */
+
+		//
+		// Four output pixels.
+		//
+		_mm_store_si128(reinterpret_cast<__m128i*>(pWrite), _mm512_castsi512_si128(result8));
+		pWrite += 4;
 	} while (pWrite < pWriteEnd);
 
 	Exp200_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 4));

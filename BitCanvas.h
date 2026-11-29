@@ -1027,6 +1027,7 @@ protected:
 #endif
 	virtual void			DoDelta_SSE2(const PIXELMAP* lpTransitionTable) override;
 	virtual void			DoDelta_AVX2(const PIXELMAP* lpTransitionTable) override;
+	virtual void			DoDelta_AVX512(const PIXELMAP* lpTransitionTable) override;
 
 
 	// IMPLEMENTATIONS:
@@ -1099,7 +1100,8 @@ protected:
 	void					DoDelta_AVX512_experiment210a(const PIXELMAP* lpTransitionTable); // Scalar Gather, widen Exp0_Human3
 	void					DoDelta_AVX512_experiment210b(const PIXELMAP* lpTransitionTable); // Scalar Gather, increase Arithmetic utilization
 	void					DoDelta_AVX512_experiment210cx3(const PIXELMAP* lpTransitionTable); // testing 3 micro-optimizations
-	void					DoDelta_AVX512_experiment210d(const PIXELMAP* lpTransitionTable); // Scalar Gather + Bytewise Permute
+	void					DoDelta_AVX512_experiment210d(const PIXELMAP* lpTransitionTable); // Scalar Gather + Bytewise Permute (5-way)
+	void					DoDelta_AVX512_experiment210e(const PIXELMAP* lpTransitionTable); // Scalar Gather + Bytewise Permute (4-way)
 
 	virtual void			CopyTo8(void* lpSurface, const dword_t nDeadSpace) override;
 	virtual void			CopyTo16(void* lpSurface, const dword_t nDeadSpace) override;
