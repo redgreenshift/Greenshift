@@ -1102,8 +1102,12 @@ protected:
 	void					DoDelta_AVX512_experiment210cx3(const PIXELMAP* lpTransitionTable); // testing 3 micro-optimizations
 	void					DoDelta_AVX512_experiment210d(const PIXELMAP* lpTransitionTable); // Scalar Gather + Bytewise-Permute (5-way) + MADD
 	void					DoDelta_AVX512_experiment210e(const PIXELMAP* lpTransitionTable); // Scalar Gather + Bytewise-Permute (4-way) + MADD
-	void					DoDelta_AVX512_experiment210f(const PIXELMAP* lpTransitionTable); // Scalar Gather + Bytewise-Permute (4-way) + ADD
+	void					DoDelta_AVX512_experiment210f(const PIXELMAP* lpTransitionTable); // Exp210f: Scalar Gather + Bytewise-Permute (4-way) + ADD
+	void					DoDelta_AVX512_experiment210g(const PIXELMAP* lpTransitionTable); // Scalar Gather + ADD (Exp210f - Bytewise-Permute load)
+	void					DoDelta_AVX512_experiment210h(const PIXELMAP* lpTransitionTable); // Scalar Gather + ADD (Exp210g - Bytewise-Permute store)
 
+	void					DoDelta_AVX512_experiment211a(const PIXELMAP* lpTransitionTable); // Vector Gather + winner from Exp210e/210f/210g/210h (baseline)
+	void					DoDelta_AVX512_experiment211b(const PIXELMAP* lpTransitionTable); // Exp211a + Increase Gather utilization
 	virtual void			CopyTo8(void* lpSurface, const dword_t nDeadSpace) override;
 	virtual void			CopyTo16(void* lpSurface, const dword_t nDeadSpace) override;
 	virtual void			CopyTo24(void* lpSurface, const dword_t nDeadSpace) override;
