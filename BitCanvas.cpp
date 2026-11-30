@@ -10103,12 +10103,12 @@ void BitCanvas32::DoDelta_SSE2(const PIXELMAP* lpTransitionTable)
 
 void BitCanvas32::DoDelta_AVX2(const PIXELMAP* lpTransitionTable)
 {
-	DoDelta_SSE2_experiment0human2(lpTransitionTable);
+	DoDelta_AVX2_experiment209b(lpTransitionTable);
 }
 
 void BitCanvas32::DoDelta_AVX512(const PIXELMAP* lpTransitionTable)
 {
-	DoDelta_AVX512_experiment210f(lpTransitionTable);
+	DoDelta_AVX512_experiment211c(lpTransitionTable);
 }
 
 // IMPLEMENTATIONS:
@@ -10246,8 +10246,9 @@ void BitCanvas32::DoDelta_cpp_BASELINE(const PIXELMAP* lpTransitionTable)
 //
 // Exp211a = 4-pixel AVX512 PackedPair, human generated, Take the winner from Exp210e/210f/210g/210h, but use Vector Gather (baseline).
 // Exp211b = 4-pixel AVX512 PackedPair, human generated, Take the winner from Exp210e/210f/210g/210h, but use Vector Gather (Increase Gather Utilization).
-// Exp211c = SlidingWindow3StageVariant
-// Exp211d = SlidingWindow8StageVariant
+// Exp211c = 4-pixel AVX512 PackedPair, human generated, Exp204e-style immediate-consumption Vector Gather + Bytewise-Permute + ADD (first clear AVX512 Gather win)
+// Exp211d = SlidingWindow3StageVariant (FUTURE)
+// Exp211e = SlidingWindow8StageVariant (FUTURE)
 // Exp21?? = 5-pixel Exp211b (Vector Gather + Bytewise Permute) (FUTURE)
 // Exp21?? = 4-pixel Exp211b (Vector Gather + Bytewise Permute) (FUTURE)
 //
@@ -10338,6 +10339,7 @@ Scalar reference implementations:
 		AVX512 Exp208a         ~ 5.4 -  5.8 sec (outliers excluded)
 		AVX2   Exp204b         ~ 5.2 -  5.9 sec
 		AVX512 Exp211b         ~ 4.6 -  5.6 sec (outliers excluded? 4.6 twice; 4.1 once; 3.6 once)
+		AVX512 Exp211c         ~ 3.8 -  4.3 sec
 
 	Unexplained HIGH-VARIANCE Experiments (FULL OBSERVED RANGE):
 		AVX512 Exp205a         ~ 4.8 -  6.1 sec
@@ -11214,6 +11216,51 @@ Exp211b/Exp210i:
 		a viable option.
 		For 32-bit color, Vector Gather is not a clear win.
 
+Exp211c:
+	AVX512 Vector Gather refinement.
+
+	Follow-up to Exp211a, Exp211b, and Exp204e.
+
+	Gather only the PackedPairs required
+	for a single Arithmetic stage and
+	consume them immediately.
+
+	Retain:
+		- Vector Gather
+		- Bytewise-Permute
+		- ADD-based Arithmetic
+
+	Motivation:
+		Avoid multi-stage Gather
+		bookkeeping and reduce the
+		lifetime of gathered values,
+		while maintaining 100% utilization
+		of the Vector Gathered data.
+
+	Result:
+		~3.8 sec -- Shockingly good.
+
+		Substantially faster than Exp211a
+		and Exp211b.
+
+		Consistently outperformed
+		Exp210e, Exp210f, and
+		Exp0_Human3 across all
+		benchmark runs.
+
+		Achieved the fastest benchmark
+		runs observed thus far.
+
+		The first AVX512 Vector Gather
+		implementation to demonstrate a
+		significant performance advantage
+		over the Exp0_Human line.
+
+		Suggests immediate consumption of
+		gathered data is more beneficial
+		than multi-stage Gather utilization
+		for this workload.
+
 
 Key Findings
 ------------
@@ -11290,7 +11337,10 @@ Current Assessment
 
 Exp0_Human3:
 	- Best SSE2 implementation.
-	- Current overall SSE2 leader.
+
+Exp211c:
+	- Best AVX512 implementation.
+	- Current overall SIMD leader!
 
 
 Future Investigation
@@ -16474,10 +16524,105 @@ void BitCanvas32::DoDelta_AVX512_experiment211b(const PIXELMAP* lpTransitionTabl
 		//
 		_mm_store_si128(reinterpret_cast<__m128i*>(pWrite), _mm512_castsi512_si128(result8));
 		pWrite += 4;
-
 	} while (pWrite < pWriteEnd);
 
 	Exp200_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 8));
+}
+
+// Exp211c: Port Exp204e, combine with Vector Gather (Exp210f) + Bytewise Permute + ADD
+void BitCanvas32::DoDelta_AVX512_experiment211c(const PIXELMAP* lpTransitionTable)
+{
+	const __m512i m_zero = _mm512_setzero_si512();
+	const __m512i decay_scale = _mm512_set1_epi16(16128); // 16128 = 63 * 256
+
+	const dword_t* readBase = m_pReadBuffer32;
+
+	dword_t* writeBase = m_pWriteBuffer32;
+	const PIXELMAP* pTransition = lpTransitionTable;
+
+	dword_t* pWrite = writeBase;
+
+	const dword_t widthPixels = m_dwBufferWidth;
+	const dword_t bufferLength = m_dwBufferWidth * m_dwBufferHeight;
+
+	dword_t* pWriteEnd = writeBase + bufferLength - (bufferLength % 4);
+
+	const __m512i permuteStoreIndices =
+		_mm512_set_epi8(
+			1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			1, 1, 1, 1, 52, 50, 48, 1, 36, 34, 32, 1, 20, 18, 16, 1, 4, 2, 0
+		);
+
+	do
+	{
+		//
+		// Gather 8 PackedPairs (four tops, four bottoms).
+		// Use all 8.
+		//
+		// Each TT entry references:
+		//
+		//     P1|P2
+		//     P3|P4
+		//
+		// Expand:
+		//     TT1 TT2 TT3 TT4
+		// to:
+		//     TT1 TT1+width
+		//     TT2 TT2+width
+		//     TT3 TT3+width
+		//     TT4 TT4+width
+		//
+		// Gather:
+		//     P1|P2   P3|P4
+		//     P5|P6   P7|P8
+		//     P9|P10  P11|P12
+		//     P13|P14 P15|P16
+
+		// Load 4 TT indices
+		const __m256i pixel1Indices32 = _mm256_zextsi128_si256(_mm_load_si128(reinterpret_cast<const __m128i*>(pTransition)));
+		const __m512i pixel1Indices64 = _mm512_cvtepu32_epi64(pixel1Indices32);
+
+		pTransition += 4;
+
+		// Expand: TT1 TT2 TT3 TT4
+		// to:     TT1 TT1+width TT2 TT2+width TT3 TT3+width TT4 TT4+width
+		const __m512i permuteIndicesTT = _mm512_setr_epi64(0, 0, 1, 1, 2, 2, 3, 3);
+		const __m512i pixel13Indices64 = _mm512_permutexvar_epi64(permuteIndicesTT, pixel1Indices64);
+		const __m512i gatherIndices = _mm512_add_epi64(pixel13Indices64, _mm512_set_epi64(widthPixels, 0, widthPixels, 0, widthPixels, 0, widthPixels, 0));
+
+		const __m512i pixels_1234_raw = _mm512_i64gather_epi64(gatherIndices, readBase, 4);
+
+		//
+		// Convert directly to Arithmetic lanes.
+		//
+		__m512i pixels_12_unpacked = _mm512_unpacklo_epi8(pixels_1234_raw, m_zero); /* unpack pixels 12 */
+		__m512i pixels_34_unpacked = _mm512_unpackhi_epi8(pixels_1234_raw, m_zero); /* unpack pixels 34 */
+
+		//
+		// Sum all 4 source pixels.
+		//
+		__m512i pixel_sum_13_24 = _mm512_add_epi16(pixels_12_unpacked, pixels_34_unpacked);
+		__m512i high_bits_sum_13 = _mm512_bsrli_epi128(pixel_sum_13_24, 8);
+		__m512i low_bits_sum_24 = pixel_sum_13_24;
+
+		__m512i final_pixel = _mm512_add_epi16(high_bits_sum_13, low_bits_sum_24); /* sum the 2 sums */
+
+		/* decay the buffer (ie: make it slightly darker than the average) */
+		/* The basic idea is that "decay" is to take 63/64 of the final value of the pixel. */
+		/* Since we already added 4 pixels, we *also* need to divide by 4 as well. */
+		/* We can do this by multiplying by 63 and dividing by 256 to do both divisions at the same time. */
+		final_pixel = _mm512_mulhi_epu16(final_pixel, decay_scale); // multiply by decay_factor (shift right (DECAY_SHIFT + 2) bits)
+
+		__m512i result8 = _mm512_permutexvar_epi8(permuteStoreIndices, final_pixel); /* pack the average back into 32bit pixel format */
+
+		//
+		// Four output pixels.
+		//
+		_mm_store_si128(reinterpret_cast<__m128i*>(pWrite), _mm512_castsi512_si128(result8));
+		pWrite += 4;
+	} while (pWrite < pWriteEnd);
+
+	Exp200_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 4));
 }
 
 /****************************************************************************
