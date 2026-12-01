@@ -10101,11 +10101,6 @@ void BitCanvas32::DoDelta_SSE2(const PIXELMAP* lpTransitionTable)
 	DoDelta_SSE2_experiment0human3(lpTransitionTable);
 }
 
-void BitCanvas32::DoDelta_AVX2(const PIXELMAP* lpTransitionTable)
-{
-	DoDelta_AVX2_experiment209b(lpTransitionTable);
-}
-
 void BitCanvas32::DoDelta_AVX512(const PIXELMAP* lpTransitionTable)
 {
 	DoDelta_AVX512_experiment211c(lpTransitionTable);
@@ -10204,8 +10199,8 @@ void BitCanvas32::DoDelta_cpp_BASELINE(const PIXELMAP* lpTransitionTable)
 //
 // Exp205b = SKIPPED or rather PROMOTED SlidingWindow3StageVariant to the Exp206 line
 // Exp205c `_mm512_mulhi_epu16` (SKIPPED -- improves perf; investigated in Exp0_Human3,Exp209cx3,Exp210cx3)
-// Exp205d = 5-pixel AVX512 PackedPair AddVariant (FUTURE)
-// Exp205e = 5-pixel AVX512 PackedPair HaddVariant (DEPRECATED -- _mm512_hadd_epi16 does not exist; MADD is the horizontal-add option)
+// Exp205d = 5-pixel AVX512 PackedPair AddVariant (OBSOLETE -- investigated as Exp210f)
+// Exp205e = 5-pixel AVX512 PackedPair HaddVariant (OBSOLETE -- _mm512_hadd_epi16 does not exist; MADD is the horizontal-add option)
 //
 // -- Gather Utilization Variants
 // Exp206a = 5-pixel AVX512 PackedPair SlidingWindow3StageVariant (unrolled 15-pixels per iteration; 5 per stage)
@@ -10247,10 +10242,8 @@ void BitCanvas32::DoDelta_cpp_BASELINE(const PIXELMAP* lpTransitionTable)
 // Exp211a = 4-pixel AVX512 PackedPair, human generated, Take the winner from Exp210e/210f/210g/210h, but use Vector Gather (baseline).
 // Exp211b = 4-pixel AVX512 PackedPair, human generated, Take the winner from Exp210e/210f/210g/210h, but use Vector Gather (Increase Gather Utilization).
 // Exp211c = 4-pixel AVX512 PackedPair, human generated, Exp204e-style immediate-consumption Vector Gather + Bytewise-Permute + ADD (first clear AVX512 Gather win)
-// Exp211d = SlidingWindow3StageVariant (FUTURE)
-// Exp211e = SlidingWindow8StageVariant (FUTURE)
-// Exp21?? = 5-pixel Exp211b (Vector Gather + Bytewise Permute) (FUTURE)
-// Exp21?? = 4-pixel Exp211b (Vector Gather + Bytewise Permute) (FUTURE)
+// Exp211d = 5-pixel AVX512 PackedPair SlidingWindow3StageVariant (unrolled 15-pixels per iteration; 5 per stage) adaptation of Exp211c
+// Exp211e = 5-pixel AVX512 PackedPair SlidingWindow8StageVariant (unrolled 40-pixels per iteration; 5 per stage) adaptation of Exp211c (ABANDONED)
 //
 // If Bytewise-Permute is faster than unpack and/or packus, then it MIGHT be faster to use Bytewise-Permute ADD and packus (or unpack, ADD, and Bytewise-Permute the result).
 //
@@ -10260,6 +10253,68 @@ void BitCanvas32::DoDelta_cpp_BASELINE(const PIXELMAP* lpTransitionTable)
 //Exp204c = AVX2 Vector Gather, Exp0_Human3 style arithmetic.
 //Exp204d = Exp209b but with one AVX2 Vector Gather (combine benefits of both lines).
 //Exp209b = AVX2 Scalar Gather, Exp0_Human3 style arithmetic. Significantly faster than Exp204b.
+
+
+/*
+
+So, now I have so many directions to investigate, it's a little overwhelming.
+
+I want to try Exp201c, which is basically Exp201b with
+`pixels_12 = _mm256_zextsi128_si256(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(&(readBase[pixel]))));`
+instead of
+`uint64_t pairA = *reinterpret_cast<uint64_t*>(&m_pReadBuffer32[pA12_34]);`
+
+And then try Exp209 and Exp210 with wider arithmetic (which requires more gathering,
+but keep it scalar, not the AVX Gather that requires gathring so much data).
+Start with doing the same amount of Gather work as `Exp0_Human3` but perform the Arithmetic in **one stage**,
+which costs the SAME Gather cost as `Exp0_Human3`, but parallelizes the Arithmetic.
+Don't go for full width, just double the Arithemetic throughput. We can try 3x or 4x later.
+For now, prove that parallelization doesn't kill performance.
+
+
+"That makes me wonder whether there's a cheaper route from: final_pixel to: low 32 bits"
+Right, which I'm not sure there is, BUT the widening idea would sortof fit here, because
+it would mean fewer reduction steps to get to a value that can be written to memory.
+Wait, other code I used `memcpy(pWrite, &result8, 20);` which directly uses the value,
+so it might be worth comparing to see if that's faster than the cast to a 32bit value?
+
+
+Hypothesis: Bytewise-Permute with the same index used for MORE THAN HALF the values, does that cause unreliable speed?
+I have a hypothesis that was not verified with that code...
+because all the even bytes are indexed **twice** in the mask,
+there was no single index used for more than half the values.
+If the `_mm512_permutexvar_epi8` operation is unreliable when
+using the same index value MANY times, then that could theoretically
+explain why the 32bit experiments performed so differently. At least
+the 8bit experiment doesn't disprove this, and it was either consistent
+enough to not arouse suspicion, or.... it is still possible
+I may not have run it enough times to see the wild divergence.
+The only thing for certain is that I did not disprove the hypothesis
+that reusing the same value a LOT may cause reliability issues w.r.t. execution speed.
+
+
+`memcpy(pWrite, &finalPixels, 16);` to `_mm_storeu_si128(reinterpret_cast<__m128i*>(pWrite), finalPixels);`
+
+`_mm512_permutexvar_epi8` -- Bytewise-Permute-with-many-repeated-indices Test Exp205b and/or Exp206b
+
+Later, I may want to play "what is different between Exp104b and Exp205a/Exp206a/Exp208a."
+
+
+High-variance, what are the commonalities between volatile/high-variance implementations? What is different between repro and non-repro?
+
+AVX512                         -- yes, this is common to **ALL** volatile impl; though there are stable/consistent AVX512 implementations (necessary but not sufficient?)
+SlidingWindowXStageVariant     -- no. This is common between almost all volatile impl, AND not used by unaffected/consistent impl. (necessary? No, _mm512_permutex2var_epi64 is not used in Exp205a)
+Vector Gather                  -- no, not a strict requirement, but ALL volatile experiments do use this (same set as SlidingWindowXStageVariant). Zero Scalar Gather experiments exhibit this volatility... but they're generally gathering less data.
+Bytewise-Permute-with-many-repeated-indices -- NO, but this is interesting, and provides a difference from the BitCanvas8, but is also different from Exp207a and Exp207b
+memcpy                         -- NO; yes _was_ common to all volatile tests, but switching to _mm_storeu_si128 didn't fix it; therefore NO not common, but may contribute
+5-pixel Store                  -- No, in that it's not required to repro, but every experiment using a 5-pixel Store DOES repro (those exps use memcpy).
+_mm512_permutexvar_epi8        -- no not common, and used by one BitCanvas8, BytewisePermute is only possible with AVX512 (sufficient but not necessary?)
+5-pixel PackedPair Math        -- no not a commonality, BUT YES ALL 5PPP impl are affected... 5PPP is ONLY possible with BytewisePermute, which is why I suspect, even though...
+4-pixel PackedPair Math        -- ...some 4PPP impl are affected too Exp207a and Exp207b, which would indicate that 5PPP is not a requirement to repro
+PackedPair Gather              -- yes, but also used by stable/consistent experiments, so unlikely to be a primary factor (though anything could be a contributing factor if it interacts with other instructions in a weird way).
+Read pattern defeats prediction-- Repeating Discarded Gather Data? Like could we be messing up fetch prediction? No, even Exp208a which doesn't discard data, is volatile.
+
+*/
 
 /****************************************************************************
 
@@ -10317,9 +10372,9 @@ Scalar reference implementations:
 		AVX512 Exp210d         ~ 5.0 -  5.3 sec
 		SSE2   Exp0_Human2     ~ 4.9 -  5.6 sec
 		AVX2   Exp209cx3       ~ 4.7 -  5.5 sec (three micro optimizations)
-		AVX512 Exp210cx3       ~ 4.4 -  5.4 sec (three micro optimizations)
+		AVX512 Exp210cx3       ~ 4.4 -  5.4 sec (three micro optimizations 4.5-5.4)
 		AVX2   Exp209b         ~ 4.5 -  5.2 sec
-		SSE2   Exp0_Human3     ~ 4.3 -  5.6 sec
+		SSE2   Exp0_Human3     ~ 4.3 -  5.6 sec (if outliers excluded: 4.9-5.1? No it's consistently hitting 4.3-4.4)
 		AVX512 Exp210e         ~ 4.3 -  4.6 sec (one time achieved 4.0; one time achieved 4.1; one time achieved 4.2)
 		AVX512 Exp210f         ~ 4.2 -  4.5 sec
 		AVX512 Exp210g         ~ 4.2 -  4.5 sec
@@ -10338,10 +10393,11 @@ Scalar reference implementations:
 		AVX512 Exp206c         ~ 5.4 -  5.9 sec (outliers excluded)
 		AVX512 Exp208a         ~ 5.4 -  5.8 sec (outliers excluded)
 		AVX2   Exp204b         ~ 5.2 -  5.9 sec
-		AVX512 Exp211b         ~ 4.6 -  5.6 sec (outliers excluded? 4.6 twice; 4.1 once; 3.6 once)
-		AVX512 Exp211c         ~ 3.8 -  4.3 sec
+		AVX512 Exp211b         ~ 4.6 -  5.6 sec (outliers excluded? 4.6 twice; 4.1 once; 3.6 twice)
+		AVX512 Exp211d         ~ 4.4 -  5.0 sec (4.1 once)
+		AVX512 Exp211c         ~ 3.8 -  4.3 sec (4.5 once; 3.5 once; 3.7 twice)
 
-	Unexplained HIGH-VARIANCE Experiments (FULL OBSERVED RANGE):
+	Possibly explained HIGH-VARIANCE Experiments (FULL OBSERVED RANGE):
 		AVX512 Exp205a         ~ 4.8 -  6.1 sec
 		AVX512 Exp207a         ~ 4.7 -  6.1 sec
 		AVX512 Exp207b         ~ 4.6 -  6.2 sec
@@ -10366,15 +10422,33 @@ Scalar reference implementations:
 			distribution, including unusually
 			fast results.
 
-			At present, the cause of this
-			volatility is unknown.
+			At present, the cause of this volatility
+			is thought to be caused by the way two
+			Vector Gather instructions are called,
+			alternating between top row and bottom
+			row of pixels.
+			Exp211d demonstrates that if we interleave
+			the top row and bottom row in the same gather
+			instruction, then the unusual high-variance
+			seems to disappear.
 
 		What do they share?
-			AVX512 Vector Gather 8 PackedPair (yes)
+			AVX512 Vector Gather 8 PackedPair (yes) Specifically, repeatedly gathering twice, alternating where pixels are read from (top/bottom row).
 			PackedPair Gather (yes)
 			5-pixel Arithmetic layout (no)
 			Bytewise Permute (no)
 
+		Theory:
+			AVX512 implementations that
+			alternate between separate top
+			and bottom Vector Gather streams
+			exhibit high benchmark variance.
+
+			AVX512 implementations that
+			Gather top and bottom PackedPairs
+			together into a single gather
+			operation appear substantially
+			more stable.
 
 Experiment Summary
 ------------------
@@ -10998,6 +11072,7 @@ Exp210cx3:
 	Result:
 		SIMD PackedPair loading produced
 		a significant improvement.
+		Surprisingly promising in AVX512.
 
 		64-bit transition-table loading did
 		not improve performance.
@@ -11152,7 +11227,7 @@ Exp210h:
 		significantly more expensive than
 		PackUS for this workload.
 
-Exp211a:
+Exp211a: hi-variance?
 	AVX512 Vector Gather baseline.
 
 	Replace Scalar Gather with Vector
@@ -11174,7 +11249,7 @@ Exp211a:
 		Vector Gather utilization
 		experiments.
 
-Exp211b/Exp210i:
+Exp211b/Exp210i: hi-variance
 	AVX512 Vector Gather utilization
 	experiment.
 
@@ -11261,6 +11336,69 @@ Exp211c:
 		than multi-stage Gather utilization
 		for this workload.
 
+		Exp211c demonstrates that:
+
+			Immediate consumption
+			+
+			Interleaved Vector Gather
+			+
+			Bytewise-Permute
+
+		outperforms higher-utilization
+		SlidingWindow variants while also
+		eliminating the historical AVX512
+		high-variance behavior.
+
+Exp211d:
+	AVX512 Vector Gather
+	SlidingWindow3StageVariant.
+
+	Follow-up to Exp211c.
+
+	Combine the stable interleaved
+	Vector Gather pattern with the
+	SlidingWindow approach previously
+	explored in Exp206a.
+
+	Retain:
+		- Vector Gather
+		- Bytewise-Permute
+		- ADD-based Arithmetic
+
+	Motivation:
+		Achieve high Arithmetic
+		utilization (93.75%) while
+		avoiding the separate top/bottom
+		Gather streams suspected of
+		contributing to the historical
+		high-variance behavior.
+
+	Result:
+		Substantially faster than Exp211b.
+
+		Remained consistently slower than
+		Exp211c despite 25% higher
+		Arithmetic utilization.
+
+		Did not reproduce the severe
+		high-variance behavior previously
+		observed in the Exp205/206/207/
+		208/211b families.
+
+		Suggests the overhead of
+		SlidingWindow bookkeeping,
+		additional register pressure,
+		and longer value lifetimes
+		outweigh the throughput gained
+		from higher Arithmetic
+		utilization.
+
+		Provides supporting evidence that
+		separate top/bottom AVX512 Vector
+		Gather pattern may be a
+		significant contributor to the
+		historical high-variance issue.
+
 
 Key Findings
 ------------
@@ -11311,6 +11449,22 @@ Key Findings
 	- Aligned transition-table data produced
 	measurable improvements across the entire
 	benchmark suite.
+
+	- The historical AVX512
+	  high-variance issue appears
+	  strongly correlated with using
+	  separate AVX512 Vector Gather
+	  streams for top and bottom
+	  PackedPairs.
+
+		o Stable implementations either
+		  use Scalar Gather or a single
+		  interleaved AVX512 Vector
+		  Gather.
+
+		o This is currently the strongest
+		  observed correlation regarding
+		  the AVX512 high-variance issue.
 
 
 Working Hypothesis
@@ -11384,6 +11538,11 @@ BitCanvas16:
 
 BitCanvas32:
  - widen and process all 3 color channels simultaneously.
+
+It's kinda funny that 32bit pixels are "too big" and 8-bit pixels are "too small"
+and 16bit pixels are "just right" to balance the transition-table reads with
+the pixel reads to maintain SIMD register saturation through the pipeline
+given the constraints of AVX Gather.
 
 BitCanvas24:
  - 24-bit pixels are naturally hostile to SIMD, because 3-bytes doesn't divide evenly
@@ -14537,7 +14696,8 @@ __forceinline void Process4PackedPairs(__m512i pixels_12, __m512i pixels_34, dwo
 //Stage1: Gather 0, use 4.
 //REPEAT. (8 pixel cycle)
 
-/** @brief AVX512 PackedPair SlidingWindow2StageVariant
+/** Exp207a
+    @brief AVX512 PackedPair SlidingWindow2StageVariant
 
     Reuse excess PackedPairs across
     iterations to increase Gather
@@ -14625,7 +14785,7 @@ void BitCanvas32::DoDelta_AVX512_experiment207a(const PIXELMAP* lpTransitionTabl
 	Exp200_ScalarTail(lpTransitionTable, destPixelOffset);
 }
 
-// Widen DoDelta_AVX2_experiment204b
+// Exp207b: Widen DoDelta_AVX2_experiment204b
 void BitCanvas32::DoDelta_AVX512_experiment207b(const PIXELMAP* lpTransitionTable)
 {
 	const __m512i decay63 = _mm512_set1_epi16(63);
@@ -14639,7 +14799,7 @@ void BitCanvas32::DoDelta_AVX512_experiment207b(const PIXELMAP* lpTransitionTabl
 	do
 	{
 		//
-		// Gather four PackedPairs.
+		// Gather eight PackedPairs.
 		//
 		const __m256i pixel1Indices32 = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(lpTransitionTable));
 
@@ -16623,6 +16783,417 @@ void BitCanvas32::DoDelta_AVX512_experiment211c(const PIXELMAP* lpTransitionTabl
 	} while (pWrite < pWriteEnd);
 
 	Exp200_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 4));
+}
+
+// Exp211d: Vector Gather (Exp210f) + Bytewise Permute + ADD (SlidingWindow1StageVariant)
+void BitCanvas32::DoDelta_AVX512_experiment211d_1Stage(const PIXELMAP* lpTransitionTable)
+{
+	//0..63     = sourceA bytes
+	//64..127   = sourceB bytes
+	const __m512i permuteIndices_Stage0top =
+		_mm512_set_epi8(
+			3, 3, 3, 3,  // XX-XX
+			3, 64, 3, 68, 3, 65, 3, 69, 3, 66, 3, 70, // P9-P8
+			3, 48, 3, 52, 3, 49, 3, 53, 3, 50, 3, 54, // P7-P6
+			3, 32, 3, 36, 3, 33, 3, 37, 3, 34, 3, 38, // P5-P4
+			3, 16, 3, 20, 3, 17, 3, 21, 3, 18, 3, 22, // P3-P2
+			3, 4, 3, 0, 3, 5, 3, 1, 3, 6, 3, 2 // P1-P0
+		);
+	const __m512i permuteIndices_Stage0bot =
+		_mm512_set_epi8(
+			3, 3, 3, 3,  // XX-XX
+			3, 72, 3, 76, 3, 73, 3, 77, 3, 74, 3, 78, // P9-P8
+			3, 56, 3, 60, 3, 57, 3, 61, 3, 58, 3, 62, // P7-P6
+			3, 40, 3, 44, 3, 41, 3, 45, 3, 42, 3, 46, // P5-P4
+			3, 24, 3, 28, 3, 25, 3, 29, 3, 26, 3, 30, // P3-P2
+			3, 8, 3, 12, 3, 9, 3, 13, 3, 10, 3, 14 // P1-P0
+		);
+
+	const __m512i permuteStoreIndices =
+		_mm512_set_epi8(
+			1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			48, 52, 56, 1, 36, 40, 44, 1, 24, 28, 32, 1, 12, 16, 20, 1, 0, 4, 8
+		);
+
+	const __m512i m_zero = _mm512_setzero_si512();
+	const __m512i decay_scale = _mm512_set1_epi16(16128); // 16128 = 63 * 256
+
+	const dword_t* readBase = m_pReadBuffer32;
+
+	dword_t* writeBase = m_pWriteBuffer32;
+	const PIXELMAP* pTransition = lpTransitionTable;
+
+	dword_t* pWrite = writeBase;
+
+	const dword_t widthPixels = m_dwBufferWidth;
+	const dword_t bufferLength = m_dwBufferWidth * m_dwBufferHeight;
+
+	dword_t* pWriteEnd = writeBase + bufferLength - (bufferLength % 8);
+
+	do
+	{
+		// Stage0
+		//
+		// Gather 16 PackedPairs (eight tops, eight bottoms).
+		// Use 10.
+		//
+		// Each TT entry references:
+		//
+		//     P0|P1
+		//     P2|P3
+		//
+		// Expand:
+		//     TT0 TT1 TT2 TT3
+		// to:
+		//     TT0 TT0+width
+		//     TT1 TT1+width
+		//     TT2 TT2+width
+		//     TT3 TT3+width
+		//
+		// Gather:
+		//     P0|P1   P2|P3
+		//     P4|P5   P6|P7
+		//     P8|P9   P10|P11
+		//     P12|P13 P14|P15
+
+		// Expand:
+		//     TT4 TT5 TT6 TT7
+		// to:
+		//     TT4 TT4+width
+		//     TT5 TT5+width
+		//     TT6 TT6+width
+		//     TT7 TT7+width
+		//
+		// Gather:
+		//     P16|P17 P18|P19
+		//     P20|P21 P22|P23
+		//     P24|P25 P26|P27
+		//     P28|P29 P30|P31
+
+		// Load 4 TT indices
+		__m256i pixel1Indices32 = _mm256_zextsi128_si256(_mm_load_si128(reinterpret_cast<const __m128i*>(pTransition)));
+		__m512i pixel1Indices64 = _mm512_cvtepu32_epi64(pixel1Indices32);
+		pTransition += 4;
+
+		// Expand: TT0 TT1 TT2 TT3
+		// to:     TT0 TT0+width TT1 TT1+width TT2 TT2+width TT3 TT3+width
+		const __m512i permuteIndicesTT = _mm512_setr_epi64(0, 0, 1, 1, 2, 2, 3, 3);
+		__m512i pixel13Indices64 = _mm512_permutexvar_epi64(permuteIndicesTT, pixel1Indices64);
+		__m512i gatherIndices = _mm512_add_epi64(pixel13Indices64, _mm512_set_epi64(widthPixels, 0, widthPixels, 0, widthPixels, 0, widthPixels, 0));
+
+		const __m512i pixels_1234_raw = _mm512_i64gather_epi64(gatherIndices, readBase, 4);
+
+		// Load 4 TT indices
+		pixel1Indices32 = _mm256_zextsi128_si256(_mm_load_si128(reinterpret_cast<const __m128i*>(pTransition)));
+		pixel1Indices64 = _mm512_cvtepu32_epi64(pixel1Indices32);
+		//pTransition += 4;
+		pTransition += 1;
+
+		// Expand: TT4 TT5 TT6 TT7
+		// to:     TT4 TT4+width TT5 TT5+width TT6 TT6+width TT7 TT7+width
+		pixel13Indices64 = _mm512_permutexvar_epi64(permuteIndicesTT, pixel1Indices64);
+		gatherIndices = _mm512_add_epi64(pixel13Indices64, _mm512_set_epi64(widthPixels, 0, widthPixels, 0, widthPixels, 0, widthPixels, 0));
+		const __m512i pixels_5678_raw = _mm512_i64gather_epi64(gatherIndices, readBase, 4);
+
+		//
+		// Convert directly to Arithmetic lanes.
+		//
+		__m512i pixels_12_unpacked = _mm512_permutex2var_epi8(pixels_1234_raw, permuteIndices_Stage0top, pixels_5678_raw); /* unpack pixels 12 */
+		__m512i pixels_34_unpacked = _mm512_permutex2var_epi8(pixels_1234_raw, permuteIndices_Stage0bot, pixels_5678_raw); /* unpack pixels 34 */
+
+		//
+		// Sum all 4 source pixels.
+		//
+		__m512i pixel_sum_13_24 = _mm512_add_epi16(pixels_12_unpacked, pixels_34_unpacked);
+		__m512i high_bits_sum_13 = _mm512_srli_epi32(pixel_sum_13_24, 16);
+		__m512i low_bits_sum_24 = pixel_sum_13_24;
+
+		__m512i final_pixel = _mm512_add_epi16(high_bits_sum_13, low_bits_sum_24); /* sum the 2 sums */
+
+		/* decay the buffer (ie: make it slightly darker than the average) */
+		/* The basic idea is that "decay" is to take 63/64 of the final value of the pixel. */
+		/* Since we already added 4 pixels, we *also* need to divide by 4 as well. */
+		/* We can do this by multiplying by 63 and dividing by 256 to do both divisions at the same time. */
+		final_pixel = _mm512_mulhi_epu16(final_pixel, decay_scale); // multiply by decay_factor (shift right (DECAY_SHIFT + 2) bits)
+
+		__m512i result8 = _mm512_permutexvar_epi8(permuteStoreIndices, final_pixel); /* pack the average back into 32bit pixel format */
+
+		//
+		// Five output pixels.
+		//
+		memcpy(pWrite, &result8, 20);
+		pWrite += 5;
+	} while (pWrite < pWriteEnd);
+
+	Exp200_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 8));
+}
+
+// Exp211d: Vector Gather (Exp210f) + Bytewise Permute + ADD (SlidingWindow3StageVariant)
+void BitCanvas32::DoDelta_AVX512_experiment211d(const PIXELMAP* lpTransitionTable)
+{
+	//0..63     = sourceA bytes
+	//64..127   = sourceB bytes
+	const __m512i permuteIndices_Stage0top =
+		_mm512_set_epi8(
+			3, 3, 3, 3,  // XX-XX
+			3, 64, 3, 68, 3, 65, 3, 69, 3, 66, 3, 70, // P9-P8
+			3, 48, 3, 52, 3, 49, 3, 53, 3, 50, 3, 54, // P7-P6
+			3, 32, 3, 36, 3, 33, 3, 37, 3, 34, 3, 38, // P5-P4
+			3, 16, 3, 20, 3, 17, 3, 21, 3, 18, 3, 22, // P3-P2
+			3, 4, 3, 0, 3, 5, 3, 1, 3, 6, 3, 2        // P1-P0
+		);
+	const __m512i permuteIndices_Stage0bot =
+		_mm512_set_epi8(
+			3, 3, 3, 3,  // XX-XX
+			3, 72, 3, 76, 3, 73, 3, 77, 3, 74, 3, 78, // P9-P8
+			3, 56, 3, 60, 3, 57, 3, 61, 3, 58, 3, 62, // P7-P6
+			3, 40, 3, 44, 3, 41, 3, 45, 3, 42, 3, 46, // P5-P4
+			3, 24, 3, 28, 3, 25, 3, 29, 3, 26, 3, 30, // P3-P2
+			3, 8, 3, 12, 3, 9, 3, 13, 3, 10, 3, 14    // P1-P0
+		);
+
+	const __m512i permuteIndices_Stage1top =
+		_mm512_set_epi8(
+			3, 3, 3, 3,  // XX-XX
+			3, 80, 3, 84, 3, 81, 3, 85, 3, 82, 3, 86,  // P11-P10
+			3, 64, 3, 68, 3, 65, 3, 69, 3, 66, 3, 70, // P19-P18
+			3, 48, 3, 52, 3, 49, 3, 53, 3, 50, 3, 54, // P17-P16
+			3, 32, 3, 36, 3, 33, 3, 37, 3, 34, 3, 38, // P15-P14
+			3, 16, 3, 20, 3, 17, 3, 21, 3, 18, 3, 22  // P13-P12
+		);
+	const __m512i permuteIndices_Stage1bot =
+		_mm512_set_epi8(
+			3, 3, 3, 3,  // XX-XX
+			3, 88, 3, 92, 3, 89, 3, 93, 3, 90, 3, 94, // P11-P10
+			3, 72, 3, 76, 3, 73, 3, 77, 3, 74, 3, 78, // P19-P18
+			3, 56, 3, 60, 3, 57, 3, 61, 3, 58, 3, 62, // P17-P16
+			3, 40, 3, 44, 3, 41, 3, 45, 3, 42, 3, 46, // P15-P14
+			3, 24, 3, 28, 3, 25, 3, 29, 3, 26, 3, 30  // P13-P12
+		);
+
+	const __m512i permuteIndices_Stage2top =
+		_mm512_set_epi8(
+			3, 3, 3, 3,  // XX-XX
+			3, 96, 3, 100, 3, 97, 3, 101, 3, 98, 3, 102,  // P13-P12
+			3, 80, 3, 84, 3, 81, 3, 85, 3, 82, 3, 86,  // P11-P10
+			3, 64, 3, 68, 3, 65, 3, 69, 3, 66, 3, 70, // P19-P18
+			3, 48, 3, 52, 3, 49, 3, 53, 3, 50, 3, 54, // P17-P16
+			3, 32, 3, 36, 3, 33, 3, 37, 3, 34, 3, 38 // P15-P14
+		);
+	const __m512i permuteIndices_Stage2bot =
+		_mm512_set_epi8(
+			3, 3, 3, 3,  // XX-XX
+			3, 104, 3, 108, 3, 105, 3, 109, 3, 106, 3, 110,  // P13-P12
+			3, 88, 3, 92, 3, 89, 3, 93, 3, 90, 3, 94, // P11-P10
+			3, 72, 3, 76, 3, 73, 3, 77, 3, 74, 3, 78, // P19-P18
+			3, 56, 3, 60, 3, 57, 3, 61, 3, 58, 3, 62, // P17-P16
+			3, 40, 3, 44, 3, 41, 3, 45, 3, 42, 3, 46 // P15-P14
+		);
+
+	const __m512i permuteStoreIndices =
+		_mm512_set_epi8(
+			1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			48, 52, 56, 1, 36, 40, 44, 1, 24, 28, 32, 1, 12, 16, 20, 1, 0, 4, 8
+		);
+
+	const __m512i m_zero = _mm512_setzero_si512();
+	const __m512i decay_scale = _mm512_set1_epi16(16128); // 16128 = 63 * 256
+
+	const dword_t* readBase = m_pReadBuffer32;
+
+	dword_t* writeBase = m_pWriteBuffer32;
+	const PIXELMAP* pTransition = lpTransitionTable;
+
+	dword_t* pWrite = writeBase;
+
+	const dword_t widthPixels = m_dwBufferWidth;
+	const dword_t bufferLength = m_dwBufferWidth * m_dwBufferHeight;
+
+	dword_t* pWriteEnd = writeBase + bufferLength - (bufferLength % 15);
+
+	do
+	{
+		// Stage0
+		//
+		// Gather 16 PackedPairs (eight tops, eight bottoms).
+		// Use 10.
+		//
+		// Each TT entry references:
+		//
+		//     P0|P1
+		//     P2|P3
+		//
+		// Expand:
+		//     TT0 TT1 TT2 TT3
+		// to:
+		//     TT0 TT0+width
+		//     TT1 TT1+width
+		//     TT2 TT2+width
+		//     TT3 TT3+width
+		//
+		// Gather:
+		//     P0|P1   P2|P3
+		//     P4|P5   P6|P7
+		//     P8|P9   P10|P11
+		//     P12|P13 P14|P15
+
+		// Expand:
+		//     TT4 TT5 TT6 TT7
+		// to:
+		//     TT4 TT4+width
+		//     TT5 TT5+width
+		//     TT6 TT6+width
+		//     TT7 TT7+width
+		//
+		// Gather:
+		//     P16|P17 P18|P19
+		//     P20|P21 P22|P23
+		//     P24|P25 P26|P27
+		//     P28|P29 P30|P31
+
+		// Load 4 TT indices
+		__m256i pixel1Indices32 = _mm256_zextsi128_si256(_mm_load_si128(reinterpret_cast<const __m128i*>(pTransition)));
+		__m512i pixel1Indices64 = _mm512_cvtepu32_epi64(pixel1Indices32);
+		pTransition += 4;
+
+		// Expand: TT0 TT1 TT2 TT3
+		// to:     TT0 TT0+width TT1 TT1+width TT2 TT2+width TT3 TT3+width
+		const __m512i permuteIndicesTT = _mm512_setr_epi64(0, 0, 1, 1, 2, 2, 3, 3);
+		__m512i pixel13Indices64 = _mm512_permutexvar_epi64(permuteIndicesTT, pixel1Indices64);
+		__m512i gatherIndices = _mm512_add_epi64(pixel13Indices64, _mm512_set_epi64(widthPixels, 0, widthPixels, 0, widthPixels, 0, widthPixels, 0));
+
+		__m512i pixels_1234_raw = _mm512_i64gather_epi64(gatherIndices, readBase, 4);
+
+		// Load 4 TT indices
+		pixel1Indices32 = _mm256_zextsi128_si256(_mm_load_si128(reinterpret_cast<const __m128i*>(pTransition)));
+		pixel1Indices64 = _mm512_cvtepu32_epi64(pixel1Indices32);
+		pTransition += 4;
+
+		// Expand: TT4 TT5 TT6 TT7
+		// to:     TT4 TT4+width TT5 TT5+width TT6 TT6+width TT7 TT7+width
+		pixel13Indices64 = _mm512_permutexvar_epi64(permuteIndicesTT, pixel1Indices64);
+		gatherIndices = _mm512_add_epi64(pixel13Indices64, _mm512_set_epi64(widthPixels, 0, widthPixels, 0, widthPixels, 0, widthPixels, 0));
+		__m512i pixels_5678_raw = _mm512_i64gather_epi64(gatherIndices, readBase, 4);
+
+		//
+		// Convert directly to Arithmetic lanes.
+		//
+		__m512i pixels_12_unpacked = _mm512_permutex2var_epi8(pixels_1234_raw, permuteIndices_Stage0top, pixels_5678_raw); /* unpack pixels 12 */
+		__m512i pixels_34_unpacked = _mm512_permutex2var_epi8(pixels_1234_raw, permuteIndices_Stage0bot, pixels_5678_raw); /* unpack pixels 34 */
+
+		//
+		// Sum all 4 source pixels.
+		//
+		__m512i pixel_sum_13_24 = _mm512_add_epi16(pixels_12_unpacked, pixels_34_unpacked);
+		__m512i high_bits_sum_13 = _mm512_srli_epi32(pixel_sum_13_24, 16);
+		__m512i low_bits_sum_24 = pixel_sum_13_24;
+
+		__m512i final_pixel = _mm512_add_epi16(high_bits_sum_13, low_bits_sum_24); /* sum the 2 sums */
+
+		/* decay the buffer (ie: make it slightly darker than the average) */
+		/* The basic idea is that "decay" is to take 63/64 of the final value of the pixel. */
+		/* Since we already added 4 pixels, we *also* need to divide by 4 as well. */
+		/* We can do this by multiplying by 63 and dividing by 256 to do both divisions at the same time. */
+		final_pixel = _mm512_mulhi_epu16(final_pixel, decay_scale); // multiply by decay_factor (shift right (DECAY_SHIFT + 2) bits)
+
+		__m512i result8 = _mm512_permutexvar_epi8(permuteStoreIndices, final_pixel); /* pack the average back into 32bit pixel format */
+
+		//
+		// Five output pixels.
+		//
+		memcpy(pWrite, &result8, 20);
+		pWrite += 5;
+
+
+		// Stage1:
+		// Load 4 TT indices
+		pixel1Indices32 = _mm256_zextsi128_si256(_mm_load_si128(reinterpret_cast<const __m128i*>(pTransition)));
+		pixel1Indices64 = _mm512_cvtepu32_epi64(pixel1Indices32);
+		pTransition += 4;
+
+		pixels_1234_raw = pixels_5678_raw;
+
+		// Expand: TT4 TT5 TT6 TT7
+		// to:     TT4 TT4+width TT5 TT5+width TT6 TT6+width TT7 TT7+width
+		pixel13Indices64 = _mm512_permutexvar_epi64(permuteIndicesTT, pixel1Indices64);
+		gatherIndices = _mm512_add_epi64(pixel13Indices64, _mm512_set_epi64(widthPixels, 0, widthPixels, 0, widthPixels, 0, widthPixels, 0));
+		pixels_5678_raw = _mm512_i64gather_epi64(gatherIndices, readBase, 4);
+
+		//
+		// Convert directly to Arithmetic lanes.
+		//
+		pixels_12_unpacked = _mm512_permutex2var_epi8(pixels_1234_raw, permuteIndices_Stage1top, pixels_5678_raw); /* unpack pixels 12 */
+		pixels_34_unpacked = _mm512_permutex2var_epi8(pixels_1234_raw, permuteIndices_Stage1bot, pixels_5678_raw); /* unpack pixels 34 */
+
+		//
+		// Sum all 4 source pixels.
+		//
+		pixel_sum_13_24 = _mm512_add_epi16(pixels_12_unpacked, pixels_34_unpacked);
+		high_bits_sum_13 = _mm512_srli_epi32(pixel_sum_13_24, 16);
+		low_bits_sum_24 = pixel_sum_13_24;
+
+		final_pixel = _mm512_add_epi16(high_bits_sum_13, low_bits_sum_24); /* sum the 2 sums */
+
+		/* decay the buffer (ie: make it slightly darker than the average) */
+		/* The basic idea is that "decay" is to take 63/64 of the final value of the pixel. */
+		/* Since we already added 4 pixels, we *also* need to divide by 4 as well. */
+		/* We can do this by multiplying by 63 and dividing by 256 to do both divisions at the same time. */
+		final_pixel = _mm512_mulhi_epu16(final_pixel, decay_scale); // multiply by decay_factor (shift right (DECAY_SHIFT + 2) bits)
+
+		result8 = _mm512_permutexvar_epi8(permuteStoreIndices, final_pixel); /* pack the average back into 32bit pixel format */
+
+		//
+		// Five output pixels.
+		//
+		memcpy(pWrite, &result8, 20);
+		pWrite += 5;
+
+
+		// Stage2:
+		// Load 4 TT indices
+		pixel1Indices32 = _mm256_zextsi128_si256(_mm_load_si128(reinterpret_cast<const __m128i*>(pTransition)));
+		pixel1Indices64 = _mm512_cvtepu32_epi64(pixel1Indices32);
+		pTransition += 3;
+
+		pixels_1234_raw = pixels_5678_raw;
+
+		// Expand: TT4 TT5 TT6 TT7
+		// to:     TT4 TT4+width TT5 TT5+width TT6 TT6+width TT7 TT7+width
+		pixel13Indices64 = _mm512_permutexvar_epi64(permuteIndicesTT, pixel1Indices64);
+		gatherIndices = _mm512_add_epi64(pixel13Indices64, _mm512_set_epi64(widthPixels, 0, widthPixels, 0, widthPixels, 0, widthPixels, 0));
+		pixels_5678_raw = _mm512_i64gather_epi64(gatherIndices, readBase, 4);
+
+		//
+		// Convert directly to Arithmetic lanes.
+		//
+		pixels_12_unpacked = _mm512_permutex2var_epi8(pixels_1234_raw, permuteIndices_Stage2top, pixels_5678_raw); /* unpack pixels 12 */
+		pixels_34_unpacked = _mm512_permutex2var_epi8(pixels_1234_raw, permuteIndices_Stage2bot, pixels_5678_raw); /* unpack pixels 34 */
+
+		//
+		// Sum all 4 source pixels.
+		//
+		pixel_sum_13_24 = _mm512_add_epi16(pixels_12_unpacked, pixels_34_unpacked);
+		high_bits_sum_13 = _mm512_srli_epi32(pixel_sum_13_24, 16);
+		low_bits_sum_24 = pixel_sum_13_24;
+
+		final_pixel = _mm512_add_epi16(high_bits_sum_13, low_bits_sum_24); /* sum the 2 sums */
+
+		/* decay the buffer (ie: make it slightly darker than the average) */
+		/* The basic idea is that "decay" is to take 63/64 of the final value of the pixel. */
+		/* Since we already added 4 pixels, we *also* need to divide by 4 as well. */
+		/* We can do this by multiplying by 63 and dividing by 256 to do both divisions at the same time. */
+		final_pixel = _mm512_mulhi_epu16(final_pixel, decay_scale); // multiply by decay_factor (shift right (DECAY_SHIFT + 2) bits)
+
+		result8 = _mm512_permutexvar_epi8(permuteStoreIndices, final_pixel); /* pack the average back into 32bit pixel format */
+
+		//
+		// Five output pixels.
+		//
+		memcpy(pWrite, &result8, 20);
+		pWrite += 5;
+	} while (pWrite < pWriteEnd);
+
+	Exp200_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 15));
 }
 
 /****************************************************************************

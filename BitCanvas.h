@@ -1026,7 +1026,6 @@ protected:
 	virtual void			DoDelta_MMX(const PIXELMAP* lpTransitionTable) override;
 #endif
 	virtual void			DoDelta_SSE2(const PIXELMAP* lpTransitionTable) override;
-	virtual void			DoDelta_AVX2(const PIXELMAP* lpTransitionTable) override;
 	virtual void			DoDelta_AVX512(const PIXELMAP* lpTransitionTable) override;
 
 
@@ -1109,6 +1108,9 @@ protected:
 	void					DoDelta_AVX512_experiment211a(const PIXELMAP* lpTransitionTable); // Vector Gather + winner from Exp210e/210f/210g/210h (baseline)
 	void					DoDelta_AVX512_experiment211b(const PIXELMAP* lpTransitionTable); // Exp211a + Increase Gather utilization
 	void					DoDelta_AVX512_experiment211c(const PIXELMAP* lpTransitionTable); // Vector Gather + Bytewise-Permute + Exp204e
+	void					DoDelta_AVX512_experiment211d_1Stage(const PIXELMAP* lpTransitionTable); // Interleaved Vector Gather + Bytewise-Permute (5-way) + ADD (SlidingWindow1StageVariant)
+	void					DoDelta_AVX512_experiment211d(const PIXELMAP* lpTransitionTable); // Interleaved Vector Gather + Bytewise-Permute (5-way) + ADD (SlidingWindow3StageVariant)
+
 	virtual void			CopyTo8(void* lpSurface, const dword_t nDeadSpace) override;
 	virtual void			CopyTo16(void* lpSurface, const dword_t nDeadSpace) override;
 	virtual void			CopyTo24(void* lpSurface, const dword_t nDeadSpace) override;
