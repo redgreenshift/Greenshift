@@ -217,6 +217,28 @@ namespace // CPUID Helpers
 		constexpr unsigned int AVX512BW = 1u << 30; // Leaf 7, subleaf 0, EBX bit 30
 		return (ebx & AVX512BW) != 0;
 	}
+
+	// @brief Returns true if AVX-512VBMI is available and the OS has enabled
+	// the required AVX-512 state. Requires AVX-512F.
+	//
+	// AVX-512VBMI adds byte-granularity vector permutes, including VPERMB.
+	bool cpuid_has_avx512vbmi()
+	{
+		if (!cpuid_has_avx512_foundation())
+			return false;
+
+#if defined(_MSC_VER)
+		int regs[4];
+		__cpuidex(regs, 7, 0);
+		const unsigned int ecx = static_cast<unsigned int>(regs[2]);
+#else
+		unsigned int eax, ebx, ecx, edx;
+		__cpuid_count(7, 0, eax, ebx, ecx, edx);
+#endif
+
+		constexpr unsigned int AVX512VBMI = 1u << 1; // Leaf 7, subleaf 0, ECX bit 1
+		return (ecx & AVX512VBMI) != 0;
+	}
 }
 
 bool SupportsMMX()
@@ -258,12 +280,15 @@ bool SupportsAVX2() {
 #endif
 }
 
-// Greenshift currently treats AVX-512 Foundation
-// support as sufficient to enable the AVX-512 path.
+// Greenshift currently requires
+// AVX-512 Foundation,
+// AVX-512BW, and
+// AVX-512VBMI support
+// to enable the AVX-512 path.
 // Additional feature checks may be required as the
 // implementation evolves.
 bool SupportsAVX512()
 {
-	return cpuid_has_avx512bw();
+	return cpuid_has_avx512bw() && cpuid_has_avx512vbmi();
 }
 
