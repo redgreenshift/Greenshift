@@ -1708,7 +1708,7 @@ void BitCanvas8::DoDelta_SSE2(const PIXELMAP* lpTransitionTable)
 
 void BitCanvas8::DoDelta_AVX2(const PIXELMAP* lpTransitionTable)
 {
-	DoDelta_AVX2_experiment106c(lpTransitionTable);
+	DoDelta_AVX2_experiment103d(lpTransitionTable);
 }
 
 void BitCanvas8::DoDelta_AVX512(const PIXELMAP* lpTransitionTable)
@@ -2158,6 +2158,8 @@ Relationship Summary
 // Exp103a = 16-pixel AVX2 Scalar Gather PackedPair
 // Exp103b = 16-pixel AVX2 Vector Gather PackedPair (Mask + Shift + ADD)
 // Exp103c = 16-pixel AVX2 Vector Gather PackedPair (Mask + Shift + ADD) Permutation Elimination
+// Exp103d = 16-pixel AVX2 Vector Gather PackedPair (Mask + Shift + ADD) (Exp0_Human Scalar optimizations)
+// Exp103e = 16-pixel AVX2 Vector Gather PackedPair (Mask + Shift + ADD) Permutation Elimination (Exp0_Human Scalar optimizations)
 // Exp104a = 32-pixel AVX512 Vector Gather PackedPair
 // Exp104b = 32-pixel AVX512 Vector Gather NO PERMUTE -> Arithmetic Bytewise PERMUTE to finalResult (Requires AVX-512VBMI)
 // _mm256_shuffle_epi8 -- byte lane shuffle
@@ -2174,9 +2176,10 @@ Relationship Summary
 // Exp105b = 16-pixel AVX2 Gather+permute to 0x0A0B0C0D'0E0F0G0H, HADD
 //
 // Exp 106 -- the Permutation Elimination investigation line
-// Exp106a = 16-pixel AVX2 Gather + two permutes, UNPACK hi/lo and HADD (one permute)
-// Exp106b = 16-pixel AVX2 Gather + zero permutes, UNPACK hi/lo and HADD (two permutes)
-// Exp106c = 16-pixel AVX2 Gather + zero permutes, UNPACK hi/lo and HADD (can we avoid the permutes?)
+// Exp106a = 16-pixel AVX2 Vector Gather + two permutes, UNPACK hi/lo and HADD (one permute)
+// Exp106b = 16-pixel AVX2 Vector Gather + zero permutes, UNPACK hi/lo and HADD (two permutes)
+// Exp106c = 16-pixel AVX2 Vector Gather + zero permutes, UNPACK hi/lo and HADD (can we avoid the permutes? all but one)
+// Exp106d = 16-pixel AVX2 Vector Gather + zero permutes, UNPACK hi/lo and HADD (one Store permute) (Exp0_Human Scalar optimizations)
 //
 // NOTE: The pixel number is always the OUTPUT or THROUGHPUT
 
@@ -2348,6 +2351,7 @@ Exp100f:
 
 Exp101a:
 		SSE2 PackedPair Arithmetic; read adjacent pixel pairs together.
+		Replaced the multiply by 127 with `(value << 8) - value` using _mm_slli_epi16 and _mm_sub_epi16
 
 	Result:
 		Faster than Exp100_BASELINE, Exp100a_Approximate, Exp100b_Exact,
@@ -2438,6 +2442,33 @@ Exp103c:
 	Result:
 		Performance remained comparable to Exp103b.
 
+Exp103d:
+	Backport the BitCanvas32 scalar-side
+	optimizations to Exp103b:
+		- cache member variables in
+		  local variables
+		- direct pointer iteration
+		- do/while loop structure
+
+	Result:
+		Consistently outperformed
+		Exp103b.
+
+Exp103e:
+	Backport the BitCanvas32 scalar-side
+	optimizations to Exp103c:
+		- cache member variables in
+		  local variables
+		- direct pointer iteration
+		- do/while loop structure
+
+	Result:
+		Consistently outperformed
+		Exp103c.
+
+		Observed improvements were
+		comparable to Exp103d.
+
 Exp104a:
 	AVX512 Vector Gather PackedPair
 
@@ -2461,21 +2492,6 @@ Exp104b: -- ARCHIVED
 		AVX512 implementations remain performance-
 		competitive with AVX2 but do not outperform
 		the current AVX2 leaders.
-
-	Notes:
-		Validation was not completed because the
-		correct AVX512 byte-permutation ordering
-		was not derived.
-
-		Benchmark measurements were nevertheless
-		collected because the incorrect permutation
-		occurs after the Arithmetic stage and should
-		not materially affect the amount of work
-		performed by the hot path.
-
-		If AVX512 investigation resumes in the future,
-		deriving the correct permutation would be
-		required before promoting the experiment.
 
 Exp105a: -- SKIPPED/ABANDONED
 	AVX2 Vector Gather PackedPair - HADD
@@ -2555,6 +2571,27 @@ Exp106c:
 		Reduced permutation count.
 
 		The same technique could be applied to Exp103b.
+
+Exp106d:
+	Backport the BitCanvas32 scalar-side
+	optimizations to Exp106c:
+		- cache member variables in
+		  local variables
+		- direct pointer iteration
+		- do/while loop structure
+
+	Result:
+		Consistently outperformed
+		Exp106c.
+
+		Observed improvements were
+		comparable to Exp103d and
+		Exp103e.
+
+		Establishes that the BitCanvas32
+		scalar-side optimizations are
+		broadly beneficial across the
+		BitCanvas8 experiment families.
 
 
 Key Findings
@@ -2734,7 +2771,7 @@ AVX-512 investigations:
 -----------------------
 
 - Why doesn't AVX-512 outperform AVX2?
-- Finish Exp104b with the correct permute value
+- Can we use one AVX-512 Gather, and then permute/cast to AVX2 width registers?
 
 Deferred: -- Deprioritized / Backlog / Low Priority / Deferred / Postponed / Time-sinks / Shelved / Back burner / Downgraded / Reprioritized (too general):
 ---------
@@ -3049,7 +3086,7 @@ __forceinline __m128i Exp100d_SSE2_TraditionalMathKernel_Multiply16(__m128i p1, 
 
 	// floor(sum * 127 / 512), using the high 16 bits of the product.
 	// multiplying by 128 (and take the hi byte) instead of dividing by 512 means we get a "free division" by 4
-	const __m128i decayScale = _mm_set1_epi16(0x3F80); // 16256 = 127 * 128
+	const __m128i decayScale = _mm_set1_epi16(0x3F80); // 16256 = 127 * 2^7
 	const __m128i avg_decay = _mm_mulhi_epu16(sum, decayScale);
 
 	return _mm_packus_epi16(avg_decay, avg_decay);
@@ -3239,12 +3276,10 @@ __forceinline __m256i Exp104a_AVX512_PackedPairMathKernel(__m512i top, __m512i b
 	return _mm512_castsi512_si256(_mm512_permutexvar_epi64(permute, result));
 }
 
-// 		Performance measured before
-//		the correct output permutation was derived.
-//
-//		Because the permutation does not affect
-//		the arithmetic workload, benchmark results
-//		should remain representative.
+// Measure whether ONE bytewise permute would be faster than PACKUS/PERMUTE64
+// _mm512_permutexvar_epi8
+// There is no AVX2 equivalent.
+// - Measure whether ONE bytewise permute is faster than PACKUS/PERMUTE64.
 __forceinline __m512i Exp104b_AVX512_PackedPairMathKernel(__m512i top, __m512i bottom)
 {
 	const __m512i lowMask = _mm512_set1_epi16(0x00FF);
@@ -3267,21 +3302,8 @@ __forceinline __m512i Exp104b_AVX512_PackedPairMathKernel(__m512i top, __m512i b
 	const __m512i decayScale = _mm512_set1_epi16(0x3F80); // 16256 = 127 * 128
 	const __m512i avg_decay = _mm512_mulhi_epu16(sum, decayScale);
 
-	// TODO: JRDV: Measure whether ONE bytewise permute would be faster than PACKUS/PERMUTE64
-	// _mm512_permutexvar_epi8
-	// There is no AVX2 equivalent.
-	// - Measure whether ONE bytewise permute is faster than PACKUS/PERMUTE64.
-
-
 	// 32 words -> 32 bytes
-	//const __m512i result = _mm512_packus_epi16(avg_decay, avg_decay);
-
-	//const __m512i permute = _mm512_set_epi64(7, 5, 3, 1, 6, 4, 2, 0);
-	//return _mm512_castsi512_si256(_mm512_permutexvar_epi64(permute, result));
-
 	__m512i result = avg_decay;
-	// NOTE: This permute value is wrong, but doesn't harm the benchmark results
-	// (i.e. the question we're trying to answer "does this approach improve AVX512?" No.)
 	__m512i indices = _mm512_set_epi8(
 		0, 2, 4, 6,
 		16, 18, 20, 22,
@@ -3291,26 +3313,19 @@ __forceinline __m512i Exp104b_AVX512_PackedPairMathKernel(__m512i top, __m512i b
 		24, 26, 28, 30,
 		40, 42, 44, 46,
 		56, 58, 60, 62,
-		0, 2, 4, 6,
-		16, 18, 20, 22,
-		32, 34, 36, 38,
-		48, 50, 52, 54,
-		8, 10, 12, 14,
-		24, 26, 28, 30,
-		40, 42, 44, 46,
-		56, 58, 60, 62
-	);
 
-	result = _mm512_permutexvar_epi8(result, indices);
+		62, 60, 58, 56,
+		46, 44, 42, 40,
+		30, 28, 26, 24,
+		14, 12, 10, 8,
+		54, 52, 50, 48,
+		38, 36, 34, 32,
+		22, 20, 18, 16,
+		6, 4, 2, 0
+		);
+
+	result = _mm512_permutexvar_epi8(indices, result);
 	return result;
-
-	//__m512i indices = _mm512_set_epi16(
-	//	31, 29, 27, 25, 23, 21, 19, 17, 15, 13, 11, 9, 7, 5, 3, 1, // Odds
-	//	30, 28, 26, 24, 22, 20, 18, 16, 14, 12, 10, 8, 6, 4, 2, 0  // Evens
-	//);
-	//__m512i resultPermuted = _mm512_permutexvar_epi16(indices, result);
-	//__m256i finalPixels = _mm512_castsi512_si256(resultPermuted);
-	//return finalPixels;
 }
 
 // Input data should be arranged 0x0A0B0C0D'0E0F0G0H
@@ -4231,6 +4246,200 @@ void BitCanvas8::DoDelta_AVX2_experiment103c(const PIXELMAP* lpTransitionTable)
 	Exp100_ScalarTail(lpTransitionTable, destPixelOffset);
 }
 
+// Gather 16 packed 16-bit source values.
+//
+// Each word contains two adjacent source pixels,
+// allowing the Packed-Domain arithmetic path to
+// process both pixels simultaneously.
+__forceinline __m256i Exp103d_AVX2_PackedPairVectorGather256(const byte_t* readBase, const PIXELMAP* lpTransitionTable, dword_t rowOffset)
+{
+	//
+	// Load 16 transition-table offsets.
+	//
+	__m256i byteOffsets0 = _mm256_load_si256(reinterpret_cast<const __m256i*>(lpTransitionTable));
+	__m256i byteOffsets1 = _mm256_load_si256(reinterpret_cast<const __m256i*>(&lpTransitionTable[8]));
+
+	if (rowOffset)
+	{
+		const __m256i row = _mm256_set1_epi32(rowOffset);
+		byteOffsets0 = _mm256_add_epi32(byteOffsets0, row);
+		byteOffsets1 = _mm256_add_epi32(byteOffsets1, row);
+	}
+
+	//
+	// Second stage:
+	// Gather packed WORDs from the read buffer.
+	// Unfortunately, 32bits is the smallest unit we can read.
+	//
+	// Gather 8 DWORDs at a time.
+	//
+	const int* readBuffer32 = reinterpret_cast<const int*>(readBase);
+	__m256i gathered0 = _mm256_i32gather_epi32(readBuffer32, byteOffsets0, 1);
+	__m256i gathered1 = _mm256_i32gather_epi32(readBuffer32, byteOffsets1, 1);
+
+	//
+	// Need to keep only the low 16 bits
+	// from each gathered DWORD.
+	//
+	// WAIT Do we need to mask this?
+	const __m256i low16Mask = _mm256_set1_epi32(0x0000FFFF);
+
+	gathered0 = _mm256_and_si256(gathered0, low16Mask);
+	gathered1 = _mm256_and_si256(gathered1, low16Mask);
+
+	//
+	// Third Stage, Convert:
+	//
+	//   8 dwords
+	//   +
+	//   8 dwords
+	//
+	// into:
+	//
+	//   16 packed words
+	//
+	// suitable for Exp103a_AVX2_PackedPairMathKernel().
+	//
+
+	__m256i packedWords = _mm256_packus_epi32(gathered0, gathered1);
+
+	//
+	// Fix lane ordering.
+	//
+	// Convert:
+	// 0 1 2 3 | 8 9 A B | 4 5 6 7 | C D E F
+	//
+	// into:
+	// 0 1 2 3 | 4 5 6 7 | 8 9 A B | C D E F
+	packedWords = _mm256_permute4x64_epi64(packedWords, _MM_SHUFFLE(3, 1, 2, 0));
+
+	return packedWords;
+}
+
+__forceinline __m256i Exp103e_AVX2_PackedPairVectorGather256(const byte_t* readBase, const PIXELMAP* lpTransitionTable, dword_t rowOffset)
+{
+	//
+	// Load 16 transition-table offsets.
+	//
+	__m256i byteOffsets0 = _mm256_load_si256(reinterpret_cast<const __m256i*>(lpTransitionTable));
+	__m256i byteOffsets1 = _mm256_load_si256(reinterpret_cast<const __m256i*>(&lpTransitionTable[8]));
+
+	if (rowOffset)
+	{
+		const __m256i row = _mm256_set1_epi32(rowOffset);
+		byteOffsets0 = _mm256_add_epi32(byteOffsets0, row);
+		byteOffsets1 = _mm256_add_epi32(byteOffsets1, row);
+	}
+
+	//
+	// Second stage:
+	// Gather packed WORDs from the read buffer.
+	// Unfortunately, 32bits is the smallest unit we can read.
+	//
+	// Gather 8 DWORDs at a time.
+	//
+	const int* readBuffer32 = reinterpret_cast<const int*>(readBase);
+	__m256i gathered0 = _mm256_i32gather_epi32(readBuffer32, byteOffsets0, 1);
+	__m256i gathered1 = _mm256_i32gather_epi32(readBuffer32, byteOffsets1, 1);
+
+	//
+	// Need to keep only the low 16 bits
+	// from each gathered DWORD.
+	//
+	// WAIT Do we need to mask this?
+	const __m256i low16Mask = _mm256_set1_epi32(0x0000FFFF);
+
+	gathered0 = _mm256_and_si256(gathered0, low16Mask);
+	gathered1 = _mm256_and_si256(gathered1, low16Mask);
+
+	//
+	// Third Stage, Convert:
+	//
+	//   8 dwords
+	//   +
+	//   8 dwords
+	//
+	// into:
+	//
+	//   16 packed words
+	//
+	// suitable for Exp103a_AVX2_PackedPairMathKernel().
+	//
+
+	__m256i packedWords = _mm256_packus_epi32(gathered0, gathered1);
+	return packedWords;
+}
+
+void BitCanvas8::DoDelta_AVX2_experiment103d(const PIXELMAP* lpTransitionTable)
+{
+	const byte_t* readBase = m_pReadBuffer8;
+
+	byte_t* writeBase = m_pWriteBuffer8;
+	const PIXELMAP* pTransition = lpTransitionTable;
+
+	byte_t* pWrite = writeBase;
+
+	const dword_t widthPixels = m_dwBufferWidth;
+	const dword_t bufferLength = m_dwBufferWidth * m_dwBufferHeight;
+
+	byte_t* pWriteEnd = writeBase + bufferLength - (bufferLength % 16);
+
+	//
+	// Process 16 BYTE lanes
+	//
+	do
+	{
+		const __m256i top = Exp103d_AVX2_PackedPairVectorGather256(readBase, pTransition, 0);
+		const __m256i bottom = Exp103d_AVX2_PackedPairVectorGather256(readBase, pTransition, widthPixels);
+		pTransition += 16;
+		const __m128i result = Exp103a_AVX2_PackedPairMathKernel(top, bottom);
+
+		_mm_store_si128(reinterpret_cast<__m128i*>(pWrite), result);
+
+		pWrite += 16;
+	} while (pWrite < pWriteEnd);
+
+	//
+	// Existing scalar tail loop.
+	//
+	Exp100_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 16));
+}
+
+void BitCanvas8::DoDelta_AVX2_experiment103e(const PIXELMAP* lpTransitionTable)
+{
+	const byte_t* readBase = m_pReadBuffer8;
+
+	byte_t* writeBase = m_pWriteBuffer8;
+	const PIXELMAP* pTransition = lpTransitionTable;
+
+	byte_t* pWrite = writeBase;
+
+	const dword_t widthPixels = m_dwBufferWidth;
+	const dword_t bufferLength = m_dwBufferWidth * m_dwBufferHeight;
+
+	byte_t* pWriteEnd = writeBase + bufferLength - (bufferLength % 16);
+
+	//
+	// Process 16 BYTE lanes
+	//
+	do
+	{
+		const __m256i top = Exp103e_AVX2_PackedPairVectorGather256(readBase, pTransition, 0);
+		const __m256i bottom = Exp103e_AVX2_PackedPairVectorGather256(readBase, pTransition, widthPixels);
+		pTransition += 16;
+		const __m256i result = Exp103c_AVX2_PackedPairMathKernel(top, bottom);
+
+		_mm_store_si128(reinterpret_cast<__m128i*>(pWrite), _mm256_castsi256_si128(result));
+
+		pWrite += 16;
+	} while (pWrite < pWriteEnd);
+
+	//
+	// Existing scalar tail loop.
+	//
+	Exp100_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 16));
+}
+
 // AVX512 Gather, wider MathKernel
 void BitCanvas8::DoDelta_AVX512_experiment104a(const PIXELMAP* lpTransitionTable)
 {
@@ -4260,14 +4469,6 @@ void BitCanvas8::DoDelta_AVX512_experiment104a(const PIXELMAP* lpTransitionTable
 }
 
 // Eliminate permute in Gather stage
-// NOTE: The PERMUTE IS WRONG in the Arithmetic stage
-//
-//Performance measured before
-//the correct output permutation was derived.
-//
-//Because the permutation does not affect
-//the arithmetic workload, benchmark results
-//should remain representative.
 //
 // This still lost to Exp103c/Exp106c, therefore I'm shelving the AVX512 investigation for now
 void BitCanvas8::DoDelta_AVX512_experiment104b(const PIXELMAP* lpTransitionTable)
@@ -4378,6 +4579,41 @@ void BitCanvas8::DoDelta_AVX2_experiment106c(const PIXELMAP* lpTransitionTable)
 	// Existing scalar tail loop.
 	//
 	Exp100_ScalarTail(lpTransitionTable, destPixelOffset);
+}
+
+void BitCanvas8::DoDelta_AVX2_experiment106d(const PIXELMAP* lpTransitionTable)
+{
+	const byte_t* readBase = m_pReadBuffer8;
+
+	byte_t* writeBase = m_pWriteBuffer8;
+	const PIXELMAP* pTransition = lpTransitionTable;
+
+	byte_t* pWrite = writeBase;
+
+	const dword_t widthPixels = m_dwBufferWidth;
+	const dword_t bufferLength = m_dwBufferWidth * m_dwBufferHeight;
+
+	byte_t* pWriteEnd = writeBase + bufferLength - (bufferLength % 16);
+
+	//
+	// Process 16 BYTE lanes
+	//
+	do
+	{
+		const __m256i top = Exp103e_AVX2_PackedPairVectorGather256(readBase, pTransition, 0);
+		const __m256i bottom = Exp103e_AVX2_PackedPairVectorGather256(readBase, pTransition, widthPixels);
+		pTransition += 16;
+		const __m256i result = Exp106c_AVX2_UnpackedMathKernel(top, bottom);
+
+		_mm_store_si128(reinterpret_cast<__m128i*>(pWrite), _mm256_castsi256_si128(result));
+
+		pWrite += 16;
+	} while (pWrite < pWriteEnd);
+
+	//
+	// Existing scalar tail loop.
+	//
+	Exp100_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 16));
 }
 
 /****************************************************************************

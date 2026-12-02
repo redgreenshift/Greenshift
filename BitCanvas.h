@@ -877,6 +877,8 @@ protected:
 	void					DoDelta_AVX2_experiment103b(const PIXELMAP* lpTransitionTable);
 	__forceinline __m256i	Exp103b_AVX2_PackedPairVectorGather256(const PIXELMAP* lpTransitionTable, dword_t destPixelOffset, dword_t rowOffset);
 	void					DoDelta_AVX2_experiment103c(const PIXELMAP* lpTransitionTable); // Backport Exp106c learnings
+	void					DoDelta_AVX2_experiment103d(const PIXELMAP* lpTransitionTable); // Backport BitCanvas32 learnings
+	void					DoDelta_AVX2_experiment103e(const PIXELMAP* lpTransitionTable); // Backport BitCanvas32 learnings
 
 	__forceinline __m512i	Exp104a_AVX512_PackedPairVectorGather512(const PIXELMAP* lpTransitionTable, dword_t destPixelOffset, dword_t rowOffset);
 	void					DoDelta_AVX512_experiment104a(const PIXELMAP* lpTransitionTable);
@@ -892,6 +894,7 @@ protected:
 	__forceinline __m256i	Exp106b_AVX2_PackedPairVectorGather256(const PIXELMAP* lpTransitionTable, dword_t destPixelOffset, dword_t rowOffset);
 	void					DoDelta_AVX2_experiment106b(const PIXELMAP* lpTransitionTable);
 	void					DoDelta_AVX2_experiment106c(const PIXELMAP* lpTransitionTable);
+	void					DoDelta_AVX2_experiment106d(const PIXELMAP* lpTransitionTable); // Backport BitCanvas32 learnings
 
 	virtual void			CopyTo8(void* lpSurface, const dword_t nDeadSpace) override;
 	virtual void			CopyTo16(void* lpSurface, const dword_t nDeadSpace) override;
