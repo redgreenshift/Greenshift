@@ -2679,6 +2679,52 @@ namespace GreenshiftUnitTest
 				});
 		}
 
+		TEST_METHOD(TestBitCanvas8BenchmarkAVX2Exp103f)
+		{
+			MTRand rng(c_seed);
+			BitCanvas* pBitCanvas = m_pBitCanvas8;
+			size_t dwWidth = pBitCanvas->BufferWidth();
+			size_t dwHeight = pBitCanvas->BufferHeight();
+			auto transitionTable = CreateAlignedTransitionTable(dwWidth, dwHeight);
+
+			ResetBenchmarkCanvas(pBitCanvas, rng);
+
+			BenchmarkDoDelta(
+				L"8bit AVX2_INTRINSICS",
+				[&]()
+				{
+					DrawRandomPixels(pBitCanvas, rng);
+					pBitCanvas->FlipBuffers();
+
+					pBitCanvas->PrepareForDoDelta();
+					static_cast<BitCanvas8*>(pBitCanvas)->DoDelta_AVX2_experiment103f((PIXELMAP*)transitionTable.Page(0));
+					pBitCanvas->FinalizeDoDelta();
+				});
+		}
+
+		TEST_METHOD(TestBitCanvas8BenchmarkAVX2Exp103g)
+		{
+			MTRand rng(c_seed);
+			BitCanvas* pBitCanvas = m_pBitCanvas8;
+			size_t dwWidth = pBitCanvas->BufferWidth();
+			size_t dwHeight = pBitCanvas->BufferHeight();
+			auto transitionTable = CreateAlignedTransitionTable(dwWidth, dwHeight);
+
+			ResetBenchmarkCanvas(pBitCanvas, rng);
+
+			BenchmarkDoDelta(
+				L"8bit AVX2_INTRINSICS",
+				[&]()
+				{
+					DrawRandomPixels(pBitCanvas, rng);
+					pBitCanvas->FlipBuffers();
+
+					pBitCanvas->PrepareForDoDelta();
+					static_cast<BitCanvas8*>(pBitCanvas)->DoDelta_AVX2_experiment103g((PIXELMAP*)transitionTable.Page(0));
+					pBitCanvas->FinalizeDoDelta();
+				});
+		}
+
 		TEST_METHOD(TestBitCanvas8BenchmarkAVX512Exp104a)
 		{
 			MTRand rng(c_seed);
@@ -2744,6 +2790,52 @@ namespace GreenshiftUnitTest
 
 					pBitCanvas->PrepareForDoDelta();
 					static_cast<BitCanvas8*>(pBitCanvas)->DoDelta_AVX512_experiment104c((PIXELMAP*)transitionTable.Page(0));
+					pBitCanvas->FinalizeDoDelta();
+				});
+		}
+
+		TEST_METHOD(TestBitCanvas8BenchmarkAVX512Exp104d)
+		{
+			MTRand rng(c_seed);
+			BitCanvas* pBitCanvas = m_pBitCanvas8;
+			size_t dwWidth = pBitCanvas->BufferWidth();
+			size_t dwHeight = pBitCanvas->BufferHeight();
+			auto transitionTable = CreateAlignedTransitionTable(dwWidth, dwHeight);
+
+			ResetBenchmarkCanvas(pBitCanvas, rng);
+
+			BenchmarkDoDelta(
+				L"8bit AVX512_INTRINSICS",
+				[&]()
+				{
+					DrawRandomPixels(pBitCanvas, rng);
+					pBitCanvas->FlipBuffers();
+
+					pBitCanvas->PrepareForDoDelta();
+					static_cast<BitCanvas8*>(pBitCanvas)->DoDelta_AVX512_experiment104d((PIXELMAP*)transitionTable.Page(0));
+					pBitCanvas->FinalizeDoDelta();
+				});
+		}
+
+		TEST_METHOD(TestBitCanvas8BenchmarkAVX512Exp104e)
+		{
+			MTRand rng(c_seed);
+			BitCanvas* pBitCanvas = m_pBitCanvas8;
+			size_t dwWidth = pBitCanvas->BufferWidth();
+			size_t dwHeight = pBitCanvas->BufferHeight();
+			auto transitionTable = CreateAlignedTransitionTable(dwWidth, dwHeight);
+
+			ResetBenchmarkCanvas(pBitCanvas, rng);
+
+			BenchmarkDoDelta(
+				L"8bit AVX512_INTRINSICS",
+				[&]()
+				{
+					DrawRandomPixels(pBitCanvas, rng);
+					pBitCanvas->FlipBuffers();
+
+					pBitCanvas->PrepareForDoDelta();
+					static_cast<BitCanvas8*>(pBitCanvas)->DoDelta_AVX512_experiment104e((PIXELMAP*)transitionTable.Page(0));
 					pBitCanvas->FinalizeDoDelta();
 				});
 		}
@@ -4004,6 +4096,42 @@ namespace GreenshiftUnitTest
 				&BitCanvas8::DoDelta_AVX2_experiment103e);
 		}
 
+		TEST_METHOD(TestBitCanvas8_AVX2_Exp103f_White)
+		{
+			VerifyEquivalence8(
+				L"AVX2 White",
+				SetGrayscalePalette,
+				&BitCanvas8::DoDelta_cpp_OPTIMIZED,
+				&BitCanvas8::DoDelta_AVX2_experiment103f,
+				true /*white*/);
+		}
+		TEST_METHOD(TestBitCanvas8_AVX2_Exp103f_Varied)
+		{
+			VerifyEquivalence8(
+				L"AVX2 Varied",
+				SetGrayscalePalette,
+				&BitCanvas8::DoDelta_cpp_OPTIMIZED,
+				&BitCanvas8::DoDelta_AVX2_experiment103f);
+		}
+
+		TEST_METHOD(TestBitCanvas8_AVX2_Exp103g_White)
+		{
+			VerifyEquivalence8(
+				L"AVX2 White",
+				SetGrayscalePalette,
+				&BitCanvas8::DoDelta_cpp_OPTIMIZED,
+				&BitCanvas8::DoDelta_AVX2_experiment103g,
+				true /*white*/);
+		}
+		TEST_METHOD(TestBitCanvas8_AVX2_Exp103g_Varied)
+		{
+			VerifyEquivalence8(
+				L"AVX2 Varied",
+				SetGrayscalePalette,
+				&BitCanvas8::DoDelta_cpp_OPTIMIZED,
+				&BitCanvas8::DoDelta_AVX2_experiment103g);
+		}
+
 		TEST_METHOD(TestBitCanvas8_AVX512_Exp104a_White)
 		{
 			VerifyEquivalence8(
@@ -4056,6 +4184,42 @@ namespace GreenshiftUnitTest
 				SetGrayscalePalette,
 				&BitCanvas8::DoDelta_cpp_OPTIMIZED,
 				&BitCanvas8::DoDelta_AVX512_experiment104c);
+		}
+
+		TEST_METHOD(TestBitCanvas8_AVX512_Exp104d_White)
+		{
+			VerifyEquivalence8(
+				L"AVX512 White",
+				SetGrayscalePalette,
+				&BitCanvas8::DoDelta_cpp_OPTIMIZED,
+				&BitCanvas8::DoDelta_AVX512_experiment104d,
+				true /*white*/);
+		}
+		TEST_METHOD(TestBitCanvas8_AVX512_Exp104d_Varied)
+		{
+			VerifyEquivalence8(
+				L"AVX512 Varied",
+				SetGrayscalePalette,
+				&BitCanvas8::DoDelta_cpp_OPTIMIZED,
+				&BitCanvas8::DoDelta_AVX512_experiment104d);
+		}
+
+		TEST_METHOD(TestBitCanvas8_AVX512_Exp104e_White)
+		{
+			VerifyEquivalence8(
+				L"AVX512 White",
+				SetGrayscalePalette,
+				&BitCanvas8::DoDelta_cpp_OPTIMIZED,
+				&BitCanvas8::DoDelta_AVX512_experiment104e,
+				true /*white*/);
+		}
+		TEST_METHOD(TestBitCanvas8_AVX512_Exp104e_Varied)
+		{
+			VerifyEquivalence8(
+				L"AVX512 Varied",
+				SetGrayscalePalette,
+				&BitCanvas8::DoDelta_cpp_OPTIMIZED,
+				&BitCanvas8::DoDelta_AVX512_experiment104e);
 		}
 
 		TEST_METHOD(TestBitCanvas8_AVX2_Exp106a_White)

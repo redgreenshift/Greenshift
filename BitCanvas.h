@@ -879,6 +879,8 @@ protected:
 	void					DoDelta_AVX2_experiment103c(const PIXELMAP* lpTransitionTable); // Backport Exp106c learnings
 	void					DoDelta_AVX2_experiment103d(const PIXELMAP* lpTransitionTable); // Backport BitCanvas32 learnings
 	void					DoDelta_AVX2_experiment103e(const PIXELMAP* lpTransitionTable); // Backport BitCanvas32 learnings
+	void					DoDelta_AVX2_experiment103f(const PIXELMAP* lpTransitionTable); // Exp103f: AVX2 Gather interleaved, and AVX2 Arithmetic (at 50% Utilization)
+	void					DoDelta_AVX2_experiment103g(const PIXELMAP* lpTransitionTable); // Exp103g: AVX2 Gather interleaved, and SSE2 Arithmetic (at 100% Utilization)
 
 	__forceinline __m512i	Exp104a_AVX512_PackedPairVectorGather512(const PIXELMAP* lpTransitionTable, dword_t destPixelOffset, dword_t rowOffset);
 	void					DoDelta_AVX512_experiment104a(const PIXELMAP* lpTransitionTable);
@@ -886,7 +888,9 @@ protected:
 	// No permute in Gather
 	__forceinline __m512i	Exp104b_AVX512_PackedPairVectorGather512(const PIXELMAP* lpTransitionTable, dword_t destPixelOffset, dword_t rowOffset);
 	void					DoDelta_AVX512_experiment104b(const PIXELMAP* lpTransitionTable);
-	void					DoDelta_AVX512_experiment104c(const PIXELMAP* lpTransitionTable);
+	void					DoDelta_AVX512_experiment104c(const PIXELMAP* lpTransitionTable); // Exp104c: AVX512 Gather, and AVX2 Arithmetic
+	void					DoDelta_AVX512_experiment104d(const PIXELMAP* lpTransitionTable); // Exp104d: AVX512 Gather interleaved, and AVX512 Arithmetic (at 50% Utilization)
+	void					DoDelta_AVX512_experiment104e(const PIXELMAP* lpTransitionTable); // Exp104e: AVX512 Gather interleaved, and AVX2 Arithmetic (at 100% Utilization)
 
 							// AVX2 Gather, UNPACK hi/lo and HADD
 	__forceinline __m256i	Exp106a_AVX2_PackedPairVectorGather256(const PIXELMAP* lpTransitionTable, dword_t destPixelOffset, dword_t rowOffset);

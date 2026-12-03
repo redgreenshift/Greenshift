@@ -1708,7 +1708,7 @@ void BitCanvas8::DoDelta_SSE2(const PIXELMAP* lpTransitionTable)
 
 void BitCanvas8::DoDelta_AVX2(const PIXELMAP* lpTransitionTable)
 {
-	DoDelta_AVX2_experiment103d(lpTransitionTable);
+	DoDelta_AVX2_experiment106d(lpTransitionTable);
 }
 
 void BitCanvas8::DoDelta_AVX512(const PIXELMAP* lpTransitionTable)
@@ -2160,9 +2160,13 @@ Relationship Summary
 // Exp103c = 16-pixel AVX2 Vector Gather PackedPair (Mask + Shift + ADD) Permutation Elimination
 // Exp103d = 16-pixel AVX2 Vector Gather PackedPair (Mask + Shift + ADD) (Exp0_Human Scalar optimizations)
 // Exp103e = 16-pixel AVX2 Vector Gather PackedPair (Mask + Shift + ADD) Permutation Elimination (Exp0_Human Scalar optimizations)
+// Exp103f = 8-pixel AVX2 Vector Gather interleaved, and AVX2 Arithmetic (at 50% Utilization)
+// Exp103g = 8-pixel AVX2 Vector Gather interleaved, and SSE2 Arithmetic (at 100% Utilization)
 // Exp104a = 32-pixel AVX512 Vector Gather PackedPair
 // Exp104b = 32-pixel AVX512 Vector Gather NO PERMUTE -> Arithmetic Bytewise PERMUTE to finalResult (Requires AVX-512VBMI)
 // Exp104c = 16-pixel AVX512 Vector Gather + AVX2 Arithmetic
+// Exp104d = 16-pixel AVX512 Vector Gather interleaved, and AVX512 Arithmetic (at 50% Utilization)
+// Exp104e = 16-pixel AVX512 Vector Gather interleaved, and AVX2 Arithmetic (at 100% Utilization)
 // _mm256_shuffle_epi8 -- byte lane shuffle
 //_mm512_shuffle_epi8 -- byte lane shuffle
 //_mm512_permutexvar_epi8 -- byte lane permutation(same or different cost ? ? ) // Requires AVX-512VBMI
@@ -2226,13 +2230,21 @@ Scalar reference implementations:
 
 SIMD + Gatherer Experiments:
 
+		AVX2   Exp103f       ~ 3.1 -  3.2 sec
+		AVX2   Exp103g       ~ 3.0 -  3.1 sec
+		AVX512 Exp104c       ~ 3.0 -  3.1 sec
 		AVX512 Exp104a       ~ 2.9 -  3.2 sec
 		AVX512 Exp104b       ~ 2.9 -  3.2 sec
 		AVX2   Exp103b       ~ 2.8 -  3.2 sec
-		AVX2   Exp106a       ~ 2.7 -  3.2 sec
 		AVX2   Exp103c       ~ 2.8 -  3.0 sec
+		AVX512 Exp104e       ~ 2.8 -  2.9 sec
+		AVX2   Exp106a       ~ 2.7 -  3.2 sec
+		AVX512 Exp104d       ~ 2.7 -  2.8 sec
 		AVX2   Exp106b       ~ 2.7 -  3.0 sec
 		AVX2   Exp106c       ~ 2.7 -  3.0 sec
+		AVX2   Exp103e       ~ 2.7 -  2.8 sec
+		AVX2   Exp103d       ~ 2.6 -  2.7 sec (2.9 sec once; often faster than Exp106d)
+		AVX2   Exp106d       ~ 2.6 -  2.7 sec
 
 
 Experiment Summary
@@ -2470,6 +2482,52 @@ Exp103e:
 		Observed improvements were
 		comparable to Exp103d.
 
+Exp103f:
+	Interleaved Gather experiment.
+
+	Replace separate top/bottom AVX2
+	Vector Gather operations with a
+	single interleaved Gather layout.
+
+	Retain:
+		- AVX2 Vector Gather
+		- AVX2 Arithmetic
+
+	Result:
+		Consistently slower than
+		Exp103d and Exp103e.
+
+		Suggests the interleaved Gather
+		layout introduces sufficient
+		bookkeeping overhead to outweigh
+		any reduction in Gather-stage
+		permutation.
+
+Exp103g:
+	Interleaved Gather experiment.
+
+	Follow-up to Exp103f.
+
+	Retain the interleaved AVX2 Gather
+	layout while reducing Arithmetic
+	width from AVX2 to SSE2.
+
+	Motivation:
+		Determine whether narrower
+		Arithmetic can offset the
+		overhead introduced by the
+		interleaved Gather layout.
+
+	Result:
+		Faster than Exp103f.
+
+		Remained consistently slower than
+		Exp103d and Exp103e.
+
+		Suggests Arithmetic width is not
+		the primary cause of Exp103f's
+		regression.
+
 Exp104a:
 	AVX512 Vector Gather PackedPair
 
@@ -2493,6 +2551,51 @@ Exp104b: -- ARCHIVED
 		AVX512 implementations remain performance-
 		competitive with AVX2 but do not outperform
 		the current AVX2 leaders.
+
+Exp104d:
+	Interleaved Gather experiment.
+
+	Replace separate top/bottom AVX512
+	Vector Gather operations with an
+	interleaved Gather layout.
+
+	Retain:
+		- AVX512 Vector Gather
+		- AVX512 Arithmetic
+
+	Result:
+		Performed slightly better than the
+		earlier AVX512 Gather variants.
+
+		Remained competitive with Exp104a.
+
+		Unlike the AVX2 implementations,
+		the interleaved Gather layout did
+		not incur a substantial penalty.
+
+Exp104e:
+	Interleaved Gather experiment.
+
+	Follow-up to Exp104d.
+
+	Use interleaved AVX512 Vector
+	Collect data with AVX512 Gather and
+	process it using AVX2 Arithmetic.
+
+	Motivation:
+		Determine whether narrower
+		Arithmetic provides an advantage
+		when using the interleaved AVX512
+		Gather layout.
+
+	Result:
+		Comparable to Exp104d.
+
+		Consistently faster than Exp104c.
+
+		Suggests the Gather layout is more
+		significant than Arithmetic width
+		for this family of experiments.
 
 Exp105a: -- SKIPPED/ABANDONED
 	AVX2 Vector Gather PackedPair - HADD
@@ -2689,7 +2792,7 @@ Current Assessment
 Exp102b:
 	- Best pure-SSE2 implementation.
 
-Exp106c:
+Exp106d:
 	- Current AVX2 front-runner.
 	- Best AVX Gather.
 	- Best overall implementation across all instruction sets.
@@ -4441,13 +4544,249 @@ void BitCanvas8::DoDelta_AVX2_experiment103e(const PIXELMAP* lpTransitionTable)
 	Exp100_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 16));
 }
 
+__forceinline __m256i Exp103f_AVX2_PackedPairVectorGather256(const byte_t* readBase, const PIXELMAP* lpTransitionTable, dword_t rowOffset)
+{
+	//
+	// Load 4 transition-table offsets.
+	//
+	__m256i pixel1Indices32 = _mm256_zextsi128_si256(_mm_load_si128(reinterpret_cast<const __m128i*>(lpTransitionTable)));
+
+	const __m256i permuteIndicesTT = _mm256_setr_epi32(0, 1, 2, 3, 0, 1, 2, 3);
+	const __m256i pixel13Indices32 = _mm256_permutexvar_epi32(permuteIndicesTT, pixel1Indices32);
+	const __m256i gatherIndices0 = _mm256_add_epi32(pixel13Indices32, _mm256_set_epi32(rowOffset, rowOffset, rowOffset, rowOffset, 0, 0, 0, 0));
+
+	//
+	// Second stage:
+	// Gather packed WORDs from the read buffer.
+	// Unfortunately, 32bits is the smallest unit we can read.
+	//
+	// Gather 8 DWORDs at a time.
+	//
+	const int* readBuffer32 = reinterpret_cast<const int*>(readBase);
+	__m256i gathered0 = _mm256_i32gather_epi32(readBuffer32, gatherIndices0, 1);
+
+	//
+	// Need to keep only the low 16 bits
+	// from each gathered DWORD.
+	//
+	const __m256i low16Mask = _mm256_set1_epi32(0x0000FFFF);
+
+	gathered0 = _mm256_and_si256(gathered0, low16Mask);
+
+
+	//
+	// Load 8 transition-table offsets.
+	//
+	pixel1Indices32 = _mm256_zextsi128_si256(_mm_load_si128(reinterpret_cast<const __m128i*>(&lpTransitionTable[4])));
+
+	const __m256i pixel13Indices32_1 = _mm256_permutexvar_epi32(permuteIndicesTT, pixel1Indices32);
+	const __m256i gatherIndices1 = _mm256_add_epi32(pixel13Indices32_1, _mm256_set_epi32(rowOffset, rowOffset, rowOffset, rowOffset, 0, 0, 0, 0));
+
+	//
+	// Second stage:
+	// Gather packed WORDs from the read buffer.
+	// Unfortunately, 32bits is the smallest unit we can read.
+	//
+	// Gather 8 DWORDs at a time.
+	//
+	__m256i gathered1 = _mm256_i32gather_epi32(readBuffer32, gatherIndices1, 1);
+
+	//
+	// Need to keep only the low 16 bits
+	// from each gathered DWORD.
+	//
+	gathered1 = _mm256_and_si256(gathered1, low16Mask);
+
+	//
+	// Third Stage, Convert:
+	//
+	//   8 dwords
+	//   +
+	//   8 dwords
+	//
+	// into:
+	//
+	//   8 packed words
+	//
+	// suitable for Exp103f_AVX2_PackedPairMathKernel() and
+	// Exp103g_AVX2nSSE2_PackedPairMathKernel().
+	//
+
+	__m256i packedWords = _mm256_packus_epi32(gathered0, gathered1);
+
+	return packedWords;
+}
+
+__forceinline __m128i Exp103f_AVX2_PackedPairMathKernel(__m256i input)
+{
+	const __m256i lowMask = _mm256_set1_epi16(0x00FF);
+
+	__m256i top = _mm256_zextsi128_si256(_mm256_extracti128_si256(input, 1));
+	__m256i bottom = _mm256_zextsi128_si256(_mm256_castsi256_si128(input));
+
+	// p1 + p3
+	const __m256i low = _mm256_add_epi16(
+		_mm256_and_si256(top, lowMask),
+		_mm256_and_si256(bottom, lowMask));
+
+	// p2 + p4
+	const __m256i high = _mm256_add_epi16(
+		_mm256_srli_epi16(top, 8),
+		_mm256_srli_epi16(bottom, 8));
+
+	// p1 + p2 + p3 + p4
+	const __m256i sum = _mm256_add_epi16(low, high);
+
+	// floor(sum * 127 / 512), using the high 16 bits of the product.
+	// multiplying by 128 (and take the hi byte) instead of dividing by 512 means we get a "free division" by 4
+	const __m256i decayScale = _mm256_set1_epi16(0x3F80); // 16256 = 127 * 128
+	const __m256i avg_decay = _mm256_mulhi_epu16(sum, decayScale);
+
+	// 32 words -> 32 bytes
+	const __m256i result = _mm256_packus_epi16(avg_decay, avg_decay);
+
+	const __m256i permute = _mm256_set_epi64x(3, 1, 2, 0);
+	return _mm256_castsi256_si128(_mm256_permutexvar_epi64(permute, result));
+}
+
+__forceinline __m128i Exp103g_AVX2nSSE2_PackedPairMathKernel(__m256i input)
+{
+	const __m128i lowMask = _mm_set1_epi16(0x00FF);
+
+	__m128i top = _mm256_extracti128_si256(input, 1);
+	__m128i bottom = _mm256_castsi256_si128(input);
+
+	// p1 + p3
+	const __m128i low = _mm_add_epi16(
+		_mm_and_si128(top, lowMask),
+		_mm_and_si128(bottom, lowMask));
+
+	// p2 + p4
+	const __m128i high = _mm_add_epi16(
+		_mm_srli_epi16(top, 8),
+		_mm_srli_epi16(bottom, 8));
+
+	// p1 + p2 + p3 + p4
+	const __m128i sum = _mm_add_epi16(low, high);
+
+	// floor(sum * 127 / 512), using the high 16 bits of the product.
+	// multiplying by 128 (and take the hi byte) instead of dividing by 512 means we get a "free division" by 4
+	const __m128i decayScale = _mm_set1_epi16(0x3F80); // 16256 = 127 * 128
+	const __m128i avg_decay = _mm_mulhi_epu16(sum, decayScale);
+
+	// 32 words -> 32 bytes
+	const __m128i result = _mm_packus_epi16(avg_decay, avg_decay);
+
+	return result;
+}
+
+// Exp103f: Use AVX2 Gather interleaved, and AVX2 Arithmetic (at 50% Utilization)
+//less TT processing
+//less gather bookkeeping
+//fewer gather streams
+//
+//Eliminate duplicated TT processing.
+//
+//Eliminate separate top/bottom gather
+//streams.
+//
+//Potentially reduce register lifetime.
+//
+//Potentially reduce shuffle/pack
+//bookkeeping.
+//
+//Exploit AVX2 permutes more directly.
+void BitCanvas8::DoDelta_AVX2_experiment103f(const PIXELMAP* lpTransitionTable)
+{
+	const byte_t* readBase = m_pReadBuffer8;
+
+	byte_t* writeBase = m_pWriteBuffer8;
+	const PIXELMAP* pTransition = lpTransitionTable;
+
+	byte_t* pWrite = writeBase;
+
+	const dword_t widthPixels = m_dwBufferWidth;
+	const dword_t bufferLength = m_dwBufferWidth * m_dwBufferHeight;
+
+	byte_t* pWriteEnd = writeBase + bufferLength - (bufferLength % 8);
+
+	//
+	// Process eight 1-BYTE lanes
+	//
+	do
+	{
+		const __m256i input = Exp103f_AVX2_PackedPairVectorGather256(readBase, pTransition, widthPixels);
+		pTransition += 8;
+		const __m128i result = Exp103f_AVX2_PackedPairMathKernel(input);
+
+		_mm_storel_epi64(reinterpret_cast<__m128i*>(pWrite), result);
+
+		pWrite += 8;
+	} while (pWrite < pWriteEnd);
+
+	//
+	// Existing scalar tail loop.
+	//
+	Exp100_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 8));
+}
+
+// Exp103g: Use AVX2 Gather interleaved, and SSE2 Arithmetic (at 100% Utilization)
+//less TT processing
+//less gather bookkeeping
+//fewer gather streams
+//
+//Eliminate duplicated TT processing.
+//
+//Eliminate separate top/bottom gather
+//streams.
+//
+//Potentially reduce register lifetime.
+//
+//Potentially reduce shuffle/pack
+//bookkeeping.
+//
+//Exploit AVX2 permutes more directly.
+void BitCanvas8::DoDelta_AVX2_experiment103g(const PIXELMAP* lpTransitionTable)
+{
+	const byte_t* readBase = m_pReadBuffer8;
+
+	byte_t* writeBase = m_pWriteBuffer8;
+	const PIXELMAP* pTransition = lpTransitionTable;
+
+	byte_t* pWrite = writeBase;
+
+	const dword_t widthPixels = m_dwBufferWidth;
+	const dword_t bufferLength = m_dwBufferWidth * m_dwBufferHeight;
+
+	byte_t* pWriteEnd = writeBase + bufferLength - (bufferLength % 8);
+
+	//
+	// Process eight 1-BYTE lanes
+	//
+	do
+	{
+		const __m256i input = Exp103f_AVX2_PackedPairVectorGather256(readBase, pTransition, widthPixels);
+		pTransition += 8;
+		const __m128i result = Exp103g_AVX2nSSE2_PackedPairMathKernel(input);
+
+		_mm_storel_epi64(reinterpret_cast<__m128i*>(pWrite), result);
+
+		pWrite += 8;
+	} while (pWrite < pWriteEnd);
+
+	//
+	// Existing scalar tail loop.
+	//
+	Exp100_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 8));
+}
+
 // AVX512 Gather, wider MathKernel
 void BitCanvas8::DoDelta_AVX512_experiment104a(const PIXELMAP* lpTransitionTable)
 {
 	dword_t destPixelOffset = 0;
 
 	//
-	// Process 32 BYTE lanes
+	// Process 32 1-BYTE lanes
 	//
 	while (destPixelOffset + 31 < m_dwBufferLength)
 	{
@@ -4556,6 +4895,148 @@ __forceinline __m512i Exp104c_AVX512_PackedPairVectorGather512(const byte_t* rea
 	return packedWords;
 }
 
+__forceinline __m512i Exp104d_AVX512_PackedPairVectorGather512(const byte_t* readBase, const PIXELMAP* lpTransitionTable, dword_t rowOffset)
+{
+	//
+	// Load 8 transition-table offsets.
+	//
+	__m512i pixel1Indices32 = _mm512_zextsi256_si512(_mm256_load_si256(reinterpret_cast<const __m256i*>(lpTransitionTable)));
+
+	const __m512i permuteIndicesTT = _mm512_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7);
+	const __m512i pixel13Indices32 = _mm512_permutexvar_epi32(permuteIndicesTT, pixel1Indices32);
+	const __m512i gatherIndices0 = _mm512_add_epi32(pixel13Indices32, _mm512_set_epi32(rowOffset, rowOffset, rowOffset, rowOffset, rowOffset, rowOffset, rowOffset, rowOffset, 0, 0, 0, 0, 0, 0, 0, 0));
+
+	//
+	// Second stage:
+	// Gather packed WORDs from the read buffer.
+	// Unfortunately, 32bits is the smallest unit we can read.
+	//
+	// Gather 8 DWORDs at a time.
+	//
+	const int* readBuffer32 = reinterpret_cast<const int*>(readBase);
+	__m512i gathered0 = _mm512_i32gather_epi32(gatherIndices0, readBuffer32, 1);
+
+	//
+	// Need to keep only the low 16 bits
+	// from each gathered DWORD.
+	//
+	const __m512i low16Mask = _mm512_set1_epi32(0x0000FFFF);
+
+	gathered0 = _mm512_and_si512(gathered0, low16Mask);
+
+
+	//
+	// Load 8 transition-table offsets.
+	//
+	pixel1Indices32 = _mm512_zextsi256_si512(_mm256_load_si256(reinterpret_cast<const __m256i*>(&lpTransitionTable[8])));
+
+	const __m512i pixel13Indices32_1 = _mm512_permutexvar_epi32(permuteIndicesTT, pixel1Indices32);
+	const __m512i gatherIndices1 = _mm512_add_epi32(pixel13Indices32_1, _mm512_set_epi32(rowOffset, rowOffset, rowOffset, rowOffset, rowOffset, rowOffset, rowOffset, rowOffset, 0, 0, 0, 0, 0, 0, 0, 0));
+
+	//
+	// Second stage:
+	// Gather packed WORDs from the read buffer.
+	// Unfortunately, 32bits is the smallest unit we can read.
+	//
+	// Gather 8 DWORDs at a time.
+	//
+	__m512i gathered1 = _mm512_i32gather_epi32(gatherIndices1, readBuffer32, 1);
+
+	//
+	// Need to keep only the low 16 bits
+	// from each gathered DWORD.
+	//
+	gathered1 = _mm512_and_si512(gathered1, low16Mask); // TODO: JRDV: Do we need to mask these??
+
+	//
+	// Third Stage, Convert:
+	//
+	//   8 dwords
+	//   +
+	//   8 dwords
+	//
+	// into:
+	//
+	//   8 packed words
+	//
+	// suitable for Exp104d_AVX512_PackedPairMathKernel() and
+	// Exp104e_AVX512nAVX2_PackedPairMathKernel.
+	//
+
+	__m512i packedWords = _mm512_packus_epi32(gathered0, gathered1);
+
+	//
+	// Fix lane ordering.
+	//
+	const __m512i permute = _mm512_set_epi64(7, 5, 6, 4, 3, 1, 2, 0);
+	packedWords = _mm512_permutexvar_epi64(permute, packedWords);
+	return packedWords;
+}
+
+__forceinline __m256i Exp104d_AVX512_PackedPairMathKernel(__m512i input)
+{
+	const __m512i lowMask = _mm512_set1_epi16(0x00FF);
+
+	__m512i top = _mm512_zextsi256_si512(_mm512_extracti64x4_epi64(input, 1));
+	__m512i bottom = _mm512_zextsi256_si512(_mm512_castsi512_si256(input));
+
+	// p1 + p3
+	const __m512i low = _mm512_add_epi16(
+		_mm512_and_si512(top, lowMask),
+		_mm512_and_si512(bottom, lowMask));
+
+	// p2 + p4
+	const __m512i high = _mm512_add_epi16(
+		_mm512_srli_epi16(top, 8),
+		_mm512_srli_epi16(bottom, 8));
+
+	// p1 + p2 + p3 + p4
+	const __m512i sum = _mm512_add_epi16(low, high);
+
+	// floor(sum * 127 / 512), using the high 16 bits of the product.
+	// multiplying by 128 (and take the hi byte) instead of dividing by 512 means we get a "free division" by 4
+	const __m512i decayScale = _mm512_set1_epi16(0x3F80); // 16256 = 127 * 128
+	const __m512i avg_decay = _mm512_mulhi_epu16(sum, decayScale);
+
+	// 32 words -> 32 bytes
+	const __m512i result = _mm512_packus_epi16(avg_decay, avg_decay);
+
+	const __m512i permute = _mm512_set_epi64(7, 5, 3, 1, 6, 4, 2, 0);
+	return _mm512_castsi512_si256(_mm512_permutexvar_epi64(permute, result));
+}
+
+__forceinline __m256i Exp104e_AVX512nAVX2_PackedPairMathKernel(__m512i input)
+{
+	const __m256i lowMask = _mm256_set1_epi16(0x00FF);
+
+	__m256i top = _mm512_extracti64x4_epi64(input, 1);
+	__m256i bottom = _mm512_castsi512_si256(input);
+
+	// p1 + p3
+	const __m256i low = _mm256_add_epi16(
+		_mm256_and_si256(top, lowMask),
+		_mm256_and_si256(bottom, lowMask));
+
+	// p2 + p4
+	const __m256i high = _mm256_add_epi16(
+		_mm256_srli_epi16(top, 8),
+		_mm256_srli_epi16(bottom, 8));
+
+	// p1 + p2 + p3 + p4
+	const __m256i sum = _mm256_add_epi16(low, high);
+
+	// floor(sum * 127 / 512), using the high 16 bits of the product.
+	// multiplying by 128 (and take the hi byte) instead of dividing by 512 means we get a "free division" by 4
+	const __m256i decayScale = _mm256_set1_epi16(0x3F80); // 16256 = 127 * 128
+	const __m256i avg_decay = _mm256_mulhi_epu16(sum, decayScale);
+
+	// 32 words -> 32 bytes
+	const __m256i result = _mm256_packus_epi16(avg_decay, avg_decay);
+
+	const __m256i permute = _mm256_set_epi64x(3, 1, 2, 0);
+	return _mm256_permutexvar_epi64(permute, result);
+}
+
 // Exp104c: Use AVX512 Gather, and AVX2 Arithmetic
 void BitCanvas8::DoDelta_AVX512_experiment104c(const PIXELMAP* lpTransitionTable)
 {
@@ -4583,6 +5064,106 @@ void BitCanvas8::DoDelta_AVX512_experiment104c(const PIXELMAP* lpTransitionTable
 		const __m128i result = Exp103a_AVX2_PackedPairMathKernel(_mm512_castsi512_si256(top), _mm512_castsi512_si256(bottom));
 
 		_mm_store_si128(reinterpret_cast<__m128i*>(pWrite), result);
+
+		pWrite += 16;
+	} while (pWrite < pWriteEnd);
+
+	//
+	// Existing scalar tail loop.
+	//
+	Exp100_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 16));
+}
+
+// Exp104d: Use AVX512 Gather interleaved, and AVX512 Arithmetic (at 50% Utilization)
+//less TT processing
+//less gather bookkeeping
+//fewer gather streams
+//
+//Eliminate duplicated TT processing.
+//
+//Eliminate separate top/bottom gather
+//streams.
+//
+//Potentially reduce register lifetime.
+//
+//Potentially reduce shuffle/pack
+//bookkeeping.
+//
+//Exploit AVX512 permutes more directly.
+void BitCanvas8::DoDelta_AVX512_experiment104d(const PIXELMAP* lpTransitionTable)
+{
+	const byte_t* readBase = m_pReadBuffer8;
+
+	byte_t* writeBase = m_pWriteBuffer8;
+	const PIXELMAP* pTransition = lpTransitionTable;
+
+	byte_t* pWrite = writeBase;
+
+	const dword_t widthPixels = m_dwBufferWidth;
+	const dword_t bufferLength = m_dwBufferWidth * m_dwBufferHeight;
+
+	byte_t* pWriteEnd = writeBase + bufferLength - (bufferLength % 16);
+
+	//
+	// Process 16 BYTE lanes
+	//
+	do
+	{
+		const __m512i input = Exp104d_AVX512_PackedPairVectorGather512(readBase, pTransition, widthPixels);
+		pTransition += 16;
+		const __m256i result = Exp104d_AVX512_PackedPairMathKernel(input);
+
+		_mm_store_si128(reinterpret_cast<__m128i*>(pWrite), _mm256_castsi256_si128(result));
+
+		pWrite += 16;
+	} while (pWrite < pWriteEnd);
+
+	//
+	// Existing scalar tail loop.
+	//
+	Exp100_ScalarTail(lpTransitionTable, bufferLength - (bufferLength % 16));
+}
+
+// Exp104e: Use AVX512 Gather interleaved, and AVX2 Arithmetic (at 100% Utilization)
+//less TT processing
+//less gather bookkeeping
+//fewer gather streams
+//
+//Eliminate duplicated TT processing.
+//
+//Eliminate separate top/bottom gather
+//streams.
+//
+//Potentially reduce register lifetime.
+//
+//Potentially reduce shuffle/pack
+//bookkeeping.
+//
+//Exploit AVX512 permutes more directly.
+void BitCanvas8::DoDelta_AVX512_experiment104e(const PIXELMAP* lpTransitionTable)
+{
+	const byte_t* readBase = m_pReadBuffer8;
+
+	byte_t* writeBase = m_pWriteBuffer8;
+	const PIXELMAP* pTransition = lpTransitionTable;
+
+	byte_t* pWrite = writeBase;
+
+	const dword_t widthPixels = m_dwBufferWidth;
+	const dword_t bufferLength = m_dwBufferWidth * m_dwBufferHeight;
+
+	byte_t* pWriteEnd = writeBase + bufferLength - (bufferLength % 16);
+
+	//
+	// Process 16 BYTE lanes
+	//
+	do
+	{
+		const __m512i input = Exp104d_AVX512_PackedPairVectorGather512(readBase, pTransition, widthPixels);
+		pTransition += 16;
+		const __m256i result = Exp104e_AVX512nAVX2_PackedPairMathKernel(input);
+
+		_mm_store_si128(reinterpret_cast<__m128i*>(pWrite), _mm256_castsi256_si128(result));
 
 		pWrite += 16;
 	} while (pWrite < pWriteEnd);
