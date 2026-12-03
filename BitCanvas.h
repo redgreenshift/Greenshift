@@ -886,6 +886,7 @@ protected:
 	// No permute in Gather
 	__forceinline __m512i	Exp104b_AVX512_PackedPairVectorGather512(const PIXELMAP* lpTransitionTable, dword_t destPixelOffset, dword_t rowOffset);
 	void					DoDelta_AVX512_experiment104b(const PIXELMAP* lpTransitionTable);
+	void					DoDelta_AVX512_experiment104c(const PIXELMAP* lpTransitionTable);
 
 							// AVX2 Gather, UNPACK hi/lo and HADD
 	__forceinline __m256i	Exp106a_AVX2_PackedPairVectorGather256(const PIXELMAP* lpTransitionTable, dword_t destPixelOffset, dword_t rowOffset);
